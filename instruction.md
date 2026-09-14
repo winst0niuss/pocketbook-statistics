@@ -94,13 +94,16 @@ online only when you press *Check for update*, and only to `api.github.com`.
 
 ## Supported devices
 
-- **PocketBook Verse (PB629)**, firmware U629.6.10.1461 — the reader this is
-  developed on.
+- **PocketBook Verse (PB629)**, firmware U629.6.10.1461 (Qt 6.8.2) and
+  U629.6.11.2020 (Qt 6.10.3) — the reader this is developed on.
 - **PocketBook Verse Pro (PB634)**, firmware 634.10.3425 — working since 2.1.1.
 
-Other Allwinner **B288/B300** readers with Qt 6.8 firmware should work, but
-nobody has tried yet. The app uses the Qt already on the reader, so a firmware
-with another Qt version will not run it.
+Other Allwinner **B288/B300** readers with Qt 6.8 or newer firmware should work,
+but nobody has tried yet. The app uses the Qt already on the reader, so a
+firmware with an older Qt will not run it.
+
+After a firmware update, reboot the reader once if the *Statistics* tile is
+missing from the app menu: the menu picks up the app again only after a restart.
 
 ## Install, update, uninstall
 

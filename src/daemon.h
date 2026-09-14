@@ -1,6 +1,8 @@
 #ifndef DAEMON_H
 #define DAEMON_H
 
+#include <stdint.h>
+
 #define EXPLORER_DB "/mnt/ext1/system/explorer-3/explorer-3.db"
 #define STATS_DIR "/mnt/ext1/system/pocketbook-statistics"
 #define STATS_DB STATS_DIR "/statistics.db"
@@ -39,6 +41,9 @@ int daemon_alive(void);
  * because the poll loop it sits in never returns. */
 struct sqlite3;
 void daemon_note_start(struct sqlite3 *stats);
+/* Moves the marks to `polls` so far, seen alive at `now`: on every heartbeat
+ * and on waking from a suspend. */
+void daemon_note_alive(struct sqlite3 *stats, int64_t polls, int64_t now);
 
 #ifdef __cplusplus
 }

@@ -7,6 +7,14 @@ behind the rules the code keeps is in [DECISIONS.md](DECISIONS.md).
 
 ## Unreleased
 
+- **Diagnostics.** The daemon also moves its life marks when it wakes from a
+  suspend, not only on the ten-minute heartbeat. Why: on a reader that sleeps
+  between pages almost no run reached a heartbeat, so `previous run lived at
+  least 0 s, 0 polls` said nothing about how long the daemon had lived.
+- **Docs.** PB629 on firmware U629.6.11.2020 (Qt 6.10.3) runs the app
+  unchanged; the supported-devices list says so, and that a tile missing after
+  a firmware update comes back after a reboot.
+
 - **Docs.** The README is now a short overview; the full guide moved to
   `instruction.md`. Why: the README had grown into a manual, and most readers
   only need to know what the app does and how to install it.

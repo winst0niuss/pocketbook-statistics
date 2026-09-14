@@ -133,6 +133,18 @@ void daemon_note_start(sqlite3 *stats)
     stats_meta_set_int(stats, META_DAEMON_POLLS, 0);
 }
 
+/* Moves the marks forward. A heartbeat alone was not enough: it needs twenty
+ * polls, ten awake minutes, and on a reader that suspends between pages a run
+ * rarely lives that long, so the next start reported "0 s, 0 polls" for nearly
+ * every run and said nothing. Waking from a suspend is the other moment worth
+ * a write — rare, so the flash does not notice, and it is exactly when the run
+ * is about to be judged alive or not. */
+void daemon_note_alive(struct sqlite3 *stats, int64_t polls, int64_t now)
+{
+    stats_meta_set_int(stats, META_DAEMON_POLLS, polls);
+    stats_meta_set_int(stats, META_DAEMON_LAST_POLL, now);
+}
+
 int run_daemon(void)
 {
     if (daemon_alive())
@@ -180,25 +192,34 @@ int run_daemon(void)
      * The gap between the two is what a closed cover costs, and it is the
      * measurement the sleep accounting in tracker_observe() rests on. */
     int64_t heartbeat_mono = pb_monotonic_seconds();
+    int64_t poll_wall = heartbeat_start;
+    int64_t poll_mono = heartbeat_mono;
     while (running) {
         pb_state s;
         if (tracker_read_state(t.explorer_path, &s) == 0) {
             if (tracker_observe(&t, &s) == 2)
                 counted++;
         }
-        if (++polls >= heartbeat_polls) {
-            const int64_t now = (int64_t)time(NULL);
-            const int64_t mono = pb_monotonic_seconds();
+        ++polls;
+        const int64_t wall = (int64_t)time(NULL);
+        const int64_t mono = pb_monotonic_seconds();
+        /* The same threshold at which note_sleep() logs a suspend. */
+        const int woke = (wall - poll_wall) - (mono - poll_mono) >= SLEEP_LOG_SECONDS;
+        poll_wall = wall;
+        poll_mono = mono;
+        if (woke && polls < heartbeat_polls)
+            daemon_note_alive(t.stats, total_polls + polls, wall);
+        if (polls >= heartbeat_polls) {
+            const int64_t now = wall;
             pb_log("daemon: alive, %d polls over %d s wall (%d s awake), %d "
                    "with reading",
                    polls, (int)(now - heartbeat_start),
                    (int)(mono - heartbeat_mono), counted);
             /* The same marks, in the database rather than the log: written
-             * once a heartbeat, never once a poll, because the poll path must
-             * not touch flash every thirty seconds. */
+             * once a heartbeat or a wake, never once a poll, because the poll
+             * path must not touch flash every thirty seconds. */
             total_polls += polls;
-            stats_meta_set_int(t.stats, META_DAEMON_POLLS, total_polls);
-            stats_meta_set_int(t.stats, META_DAEMON_LAST_POLL, now);
+            daemon_note_alive(t.stats, total_polls, now);
             polls = 0;
             counted = 0;
             heartbeat_start = now;

@@ -895,10 +895,11 @@ static void test_daemon_marks(void)
     assert(stats_meta_int(t.stats, META_DAEMON_LAST_POLL) == first);
     assert(stats_meta_int(t.stats, META_DAEMON_POLLS) == 0);
 
-    /* A run that polled for a while and was then killed. What the heartbeat
-     * left behind is what the next start reads. */
-    stats_meta_set_int(t.stats, META_DAEMON_POLLS, 40);
-    stats_meta_set_int(t.stats, META_DAEMON_LAST_POLL, first + 600);
+    /* A run that polled for a while and was then killed. What it left behind —
+     * on a heartbeat or a wake from suspend — is what the next start reads. */
+    daemon_note_alive(t.stats, 7, first + 600);
+    assert(stats_meta_int(t.stats, META_DAEMON_POLLS) == 7);
+    assert(stats_meta_int(t.stats, META_DAEMON_LAST_POLL) == first + 600);
     daemon_note_start(t.stats);
     assert(stats_meta_int(t.stats, META_DAEMON_POLLS) == 0);
     const int64_t second = stats_meta_int(t.stats, META_DAEMON_STARTED);
