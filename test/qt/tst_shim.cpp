@@ -180,7 +180,9 @@ void TestShim::removeGivesTheDeviceBack()
     QVERIFY(shim_->install());
     QVERIFY(shim_->remove());
 
-    QVERIFY(!QFile::exists(device_->at(kScript)));
+    /* The script is shared by every profile, and each one has its own entries:
+     * switching this profile off must not pull it from under the others. */
+    QVERIFY(QFile::exists(device_->at(kScript)));
     const QByteArray cfg = device_->read(kUserExt);
     QVERIFY(!cfg.contains("pbstatistics-open.app"));
     /* The reader that was there before is still there... */
@@ -274,9 +276,9 @@ void TestShim::refreshTopsUpAFormatTheOldBuildMissed()
 }
 
 /* The other side of that: a shim the user has just switched off must stay off.
- * remove() takes the script with it, so what is tested here is the half-removed
- * device — the script still there, no entry naming us — where writing the
- * entries back would overrule the one thing the user did ask for. */
+ * remove() leaves the shared script where it is, so this is the ordinary
+ * switched-off device — the script still there, no entry naming us — where
+ * writing the entries back would overrule the one thing the user did ask for. */
 void TestShim::refreshLeavesASwitchedOffShimOff()
 {
     QVERIFY(shim_->install());
@@ -308,7 +310,8 @@ void TestShim::enableByDefaultInstallsOnceAndOnlyOnce()
     shim_->enableByDefault();
 
     QVERIFY(!shim_->installed());
-    QVERIFY(!QFile::exists(device_->at(kScript)));
+    /* Off for this profile; the script stays for the others. */
+    QVERIFY(QFile::exists(device_->at(kScript)));
 }
 
 /* A format neither the user partition nor the firmware names: the entry is

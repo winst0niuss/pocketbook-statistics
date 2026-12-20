@@ -14,6 +14,13 @@ public:
     explicit StatsBridge(QObject *parent = nullptr);
     ~StatsBridge() override;
 
+    /* Who the screens are showing: {known, id, name}. The reader keeps every
+     * user's reading in one database and one `current` link says which of them
+     * is signed in; this is that, resolved on every call, because the process
+     * can outlive a change of user. When it cannot be told, `known` is false
+     * and every aggregate below comes back empty — nobody else's figures stand
+     * in for it. */
+    Q_INVOKABLE QVariantMap profile();
     Q_INVOKABLE QVariantMap overall();
     Q_INVOKABLE QVariantMap currentBook();
     Q_INVOKABLE QVariantMap month(int year, int mon);
@@ -43,6 +50,8 @@ private:
      * screen aggregates it, so a tab never shows what the daemon last happened
      * to poll. */
     void catchUp();
+    /* The active profile's id, PROFILE_UNKNOWN when it cannot be told. */
+    int activeProfile(QString *name = nullptr) const;
 
     sqlite3 *db_ = nullptr;
 };

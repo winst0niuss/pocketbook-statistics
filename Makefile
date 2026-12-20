@@ -24,7 +24,7 @@ sdk:
 test:
 	mkdir -p build
 	cc $(CFLAGS) -o build/test_tracker test/test_tracker.c \
-	  src/tracker.c src/stats_db.c src/version.c src/log.c src/daemon.c -lsqlite3
+	  src/tracker.c src/stats_db.c src/version.c src/log.c src/daemon.c src/profile.c -lsqlite3
 	./build/test_tracker
 	@python3 tools/check_qml.py
 	@$(MAKE) --no-print-directory i18ncheck

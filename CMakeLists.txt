@@ -25,6 +25,7 @@ pocketbook_add_app(PocketBookStatistics
     src/tracker.c
     src/stats_db.c
     src/daemon.c
+    src/profile.c
     src/log.c
     src/version.c
     qt/third_party/sqlite3.c

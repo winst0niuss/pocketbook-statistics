@@ -78,17 +78,21 @@ Device::Device()
     qputenv("POCKETBOOK_STATISTICS_APP", appPath().toUtf8());
     /* The handover would move the staged binary onto that path and start it. */
     qputenv("POCKETBOOK_STATISTICS_NO_HANDOVER", "1");
+    qputenv("POCKETBOOK_STATISTICS_PROFILE_LINK",
+            at(QStringLiteral("/mnt/ext1/system/profiles/current")).toUtf8());
     /* app.log is written by the C side, which has a seam of its own. */
     qputenv("POCKETBOOK_STATISTICS_LOG",
             (dir_.path() + QStringLiteral("/app.log")).toUtf8());
 
     for (const char *sub : {"/mnt/ext1/applications", "/mnt/ext1/system/bin",
                             "/mnt/ext1/system/config/desktop",
+                            "/mnt/ext1/system/profiles",
                             "/mnt/ext1/system/pocketbook-statistics",
                             "/mnt/ext1/system/cover_chache/hashed", "/books"})
         QDir().mkpath(dir_.path() + QLatin1String(sub));
     write(QStringLiteral("/mnt/ext1/applications/PocketBookStatistics.app"),
           QByteArrayLiteral("\x7f" "ELF pretend binary"));
+    setProfile(QStringLiteral("default"));
 }
 
 Device::~Device()
@@ -98,7 +102,24 @@ Device::~Device()
     qunsetenv("POCKETBOOK_STATISTICS_EXPLORER_DB");
     qunsetenv("POCKETBOOK_STATISTICS_APP");
     qunsetenv("POCKETBOOK_STATISTICS_NO_HANDOVER");
+    qunsetenv("POCKETBOOK_STATISTICS_PROFILE_LINK");
     qunsetenv("POCKETBOOK_STATISTICS_LOG");
+}
+
+void Device::setProfileLink(const QString &target) const
+{
+    const QString link = at(QStringLiteral("/mnt/ext1/system/profiles/current"));
+    QFile::remove(link);
+    if (target.isEmpty())
+        return;
+    if (!QFile::link(target, link))
+        qFatal("fixture: cannot link %s", qPrintable(link));
+}
+
+void Device::setProfile(const QString &name) const
+{
+    QDir().mkpath(at(QStringLiteral("/mnt/ext1/system/profiles/")) + name);
+    setProfileLink(at(QStringLiteral("/mnt/ext1/system/profiles/")) + name);
 }
 
 void Device::write(const QString &absolute, const QByteArray &content) const
@@ -260,7 +281,21 @@ void createExplorer(const QString &path)
          "  folder_id INTEGER, modification_time INTEGER, fast_hash BLOB);"
          "CREATE TABLE folders (id INTEGER PRIMARY KEY, name TEXT);"
          "CREATE TABLE storages (id INTEGER PRIMARY KEY);"
+         "CREATE TABLE profiles (id INTEGER PRIMARY KEY, name TEXT);"
+         "INSERT INTO profiles VALUES (1, 'default');"
          "INSERT INTO storages VALUES (1);");
+}
+
+void removeProfileSupport(const QString &explorerPath)
+{
+    exec(explorerPath,
+         "DROP TABLE profiles; ALTER TABLE books_settings DROP COLUMN profileid;");
+}
+
+void addProfile(const QString &explorerPath, int id, const QString &name)
+{
+    exec(explorerPath, "INSERT INTO profiles VALUES (" + QByteArray::number(id)
+         + "," + quoted(name) + ");");
 }
 
 void insertBook(const QString &explorerPath, const BookRow &book)
@@ -269,7 +304,8 @@ void insertBook(const QString &explorerPath, const BookRow &book)
     sql += "INSERT INTO books_impl VALUES (" + QByteArray::number(book.id) + ","
         + quoted(book.title) + "," + quoted(book.author) + ");";
     sql += "INSERT INTO books_settings VALUES (" + QByteArray::number(book.id)
-        + ",1,'p'," + QByteArray::number(book.positionTs) + ","
+        + "," + QByteArray::number(book.profile) + ",'p',"
+        + QByteArray::number(book.positionTs) + ","
         + QByteArray::number(book.cpage) + "," + QByteArray::number(book.npage) + ","
         + QByteArray::number(book.opentime) + "," + QByteArray::number(book.completed)
         + "," + QByteArray::number(book.completedTs) + ");";
@@ -290,6 +326,17 @@ void insertBook(const QString &explorerPath, const BookRow &book)
     exec(explorerPath, sql);
 }
 
+void insertSettings(const QString &explorerPath, const BookRow &book)
+{
+    exec(explorerPath,
+         "INSERT INTO books_settings VALUES (" + QByteArray::number(book.id)
+         + "," + QByteArray::number(book.profile) + ",'p',"
+         + QByteArray::number(book.positionTs) + ","
+         + QByteArray::number(book.cpage) + "," + QByteArray::number(book.npage) + ","
+         + QByteArray::number(book.opentime) + "," + QByteArray::number(book.completed)
+         + "," + QByteArray::number(book.completedTs) + ");");
+}
+
 void createStats(const QString &path)
 {
     QFile::remove(path);
@@ -302,9 +349,9 @@ void createStats(const QString &path)
 void insertSession(const QString &statsPath, const SessionRow &s)
 {
     exec(statsPath,
-         "INSERT INTO sessions (book_id,start_time,end_time,active_seconds,"
+         "INSERT INTO sessions (profile_id,book_id,start_time,end_time,active_seconds,"
          " pages_start,pages_end,pages_read,recovered) VALUES ("
-         + QByteArray::number(s.bookId) + "," + QByteArray::number(s.start) + ","
+         + QByteArray::number(s.profile) + "," + QByteArray::number(s.bookId) + "," + QByteArray::number(s.start) + ","
          + QByteArray::number(s.end) + "," + QByteArray::number(s.activeSeconds)
          + ",0," + QByteArray::number(s.pagesRead) + ","
          + QByteArray::number(s.pagesRead) + ","
@@ -312,11 +359,12 @@ void insertSession(const QString &statsPath, const SessionRow &s)
 }
 
 void insertOwnBook(const QString &statsPath, qint64 bookId, const QString &title,
-                   const QString &author, const QString &coverKey)
+                   const QString &author, const QString &coverKey, int profile)
 {
     exec(statsPath,
-         "INSERT OR REPLACE INTO books (book_id,title,author,cover,cpage,npage,"
-         " completed,last_seen) VALUES (" + QByteArray::number(bookId) + ","
+         "INSERT OR REPLACE INTO books (profile_id,book_id,title,author,cover,cpage,npage,"
+         " completed,last_seen) VALUES (" + QByteArray::number(profile) + ","
+         + QByteArray::number(bookId) + ","
          + quoted(title) + "," + quoted(author) + "," + quoted(coverKey)
          + ",0,0,0,0);");
 }

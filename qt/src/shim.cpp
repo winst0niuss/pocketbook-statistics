@@ -340,9 +340,14 @@ bool Shim::remove()
             kept.append(stripped);
     }
     const bool cfgOk = writeLines(kUserExt, kept);
-    const bool fileOk = QFile::remove(devicePath(kScriptPath));
-    updateLog(QStringLiteral("shim: removed (cfg %1, script %2)")
-                  .arg(cfgOk ? QStringLiteral("ok") : QStringLiteral("failed"),
-                       fileOk ? QStringLiteral("ok") : QStringLiteral("failed")));
+    /* The script stays. The entries above are this profile's own — system/config
+     * resolves to the active profile — but system/bin is the reader's, and the
+     * other profiles' entries name the very same file. Deleting it here would
+     * leave every one of them pointing at nothing, which is a book that does not
+     * open. A script nobody names is a few kilobytes; installed() still reads
+     * "off" without an entry, and a full uninstall removes the file by hand. */
+    updateLog(QStringLiteral("shim: removed from this profile (cfg %1), the shared "
+                             "script stays")
+                  .arg(cfgOk ? QStringLiteral("ok") : QStringLiteral("failed")));
     return cfgOk;
 }

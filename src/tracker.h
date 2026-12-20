@@ -55,6 +55,10 @@ typedef struct {
     int64_t opentime;    /* session start (last open) */
     int64_t position_ts; /* last position update */
     int cpage, npage, completed;
+    /* books_settings has one row per (book, profile): whose reading this is.
+     * Every session is written under it, so the tracker needs no idea of who
+     * is logged in — the row it measures says so. */
+    int profileid;
     char title[256];
     char author[256];
     char cover[128];     /* "<storageid><hex-fast_hash>" or "" */
@@ -64,6 +68,7 @@ typedef struct {
     sqlite3 *stats;
     const char *explorer_path;
     int64_t cur_book, cur_open, cur_pos_ts;
+    int cur_profile;       /* profile of the row the three above belong to */
     int64_t cur_row_start; /* start_time of the row we currently write to */
     int cur_pages;         /* cpage as of cur_pos_ts, for bounding the gap */
     int64_t cur_sleep;     /* sleep_total as of the row's end_time */
@@ -78,8 +83,13 @@ typedef struct {
 
 /* Opens/creates our own stats DB. 0 = ok. */
 int tracker_init(tracker *t, const char *stats_path, const char *explorer_path);
-/* Reads the most recently opened book state. 0 = ok, 1 = no book, <0 = error. */
+/* Reads the most recently opened book state, whoever opened it: what the
+ * daemon and catchUp() measure, and the profile of that row comes back in
+ * `profileid`. 0 = ok, 1 = no book, <0 = error. */
 int tracker_read_state(const char *explorer_path, pb_state *out);
+/* The same for one profile only — what a screen may show of the open book.
+ * `profile` < 0 reads any, as tracker_read_state() does. */
+int tracker_read_state_for(const char *explorer_path, int profile, pb_state *out);
 /* Backfills sessions created while no daemon was running. */
 int tracker_recover(tracker *t);
 /* One poll tick: derives session progress from the state. */
