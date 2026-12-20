@@ -159,37 +159,56 @@ static void backup_before_profiles(sqlite3 *src, const char *stats_path)
 /* temp.book_owner: for each book, the profile that opened it most recently
  * according to the firmware library. Sessions written before profiles existed
  * do not say whose they were; the book's newest reader is the best guess there
- * is, and with a single user (or no library to ask) it is profile 1 anyway. */
+ * is, and with a single user (or no library to ask) it is profile 1 anyway.
+ * temp.book_opens keeps every (book, profile, opentime): a session that began
+ * at the second a profile opened the book is that profile's, whoever read the
+ * book last. */
 static void load_book_owners(tracker *t)
 {
     sqlite3_exec(t->stats,
                  "CREATE TEMP TABLE IF NOT EXISTS book_owner ("
                  " book_id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL);"
-                 "DELETE FROM temp.book_owner;",
+                 "CREATE TEMP TABLE IF NOT EXISTS book_opens ("
+                 " book_id INTEGER NOT NULL, profile_id INTEGER NOT NULL,"
+                 " opentime INTEGER NOT NULL);"
+                 "DELETE FROM temp.book_owner;"
+                 "DELETE FROM temp.book_opens;",
                  NULL, NULL, NULL);
     if (!t->explorer_path || !*t->explorer_path)
         return;
     sqlite3 *db = open_explorer(t->explorer_path);
     if (!db)
         return;
-    sqlite3_stmt *sel = NULL, *ins = NULL;
+    sqlite3_stmt *sel = NULL, *ins = NULL, *ins_open = NULL;
     /* Oldest open first, so that the newest overwrites. A firmware without
      * profiles has no such column; there the prepare fails and everything
      * stays with profile 1. */
     if (sqlite3_prepare_v2(db,
-                           "SELECT bookid, profileid FROM books_settings"
+                           "SELECT bookid, profileid, IFNULL(opentime,0) FROM books_settings"
                            " WHERE profileid > 0 ORDER BY IFNULL(opentime,0)",
                            -1, &sel, NULL) == SQLITE_OK &&
         sqlite3_prepare_v2(t->stats,
                            "INSERT OR REPLACE INTO temp.book_owner VALUES (?1, ?2)",
-                           -1, &ins, NULL) == SQLITE_OK) {
+                           -1, &ins, NULL) == SQLITE_OK &&
+        sqlite3_prepare_v2(t->stats,
+                           "INSERT INTO temp.book_opens VALUES (?1, ?2, ?3)",
+                           -1, &ins_open, NULL) == SQLITE_OK) {
         while (sqlite3_step(sel) == SQLITE_ROW) {
             sqlite3_bind_int64(ins, 1, sqlite3_column_int64(sel, 0));
             sqlite3_bind_int(ins, 2, sqlite3_column_int(sel, 1));
             sqlite3_step(ins);
             sqlite3_reset(ins);
+            /* A profile that never opened the book has 0 there: no match. */
+            if (sqlite3_column_int64(sel, 2) > 0) {
+                sqlite3_bind_int64(ins_open, 1, sqlite3_column_int64(sel, 0));
+                sqlite3_bind_int(ins_open, 2, sqlite3_column_int(sel, 1));
+                sqlite3_bind_int64(ins_open, 3, sqlite3_column_int64(sel, 2));
+                sqlite3_step(ins_open);
+                sqlite3_reset(ins_open);
+            }
         }
     }
+    sqlite3_finalize(ins_open);
     sqlite3_finalize(ins);
     sqlite3_finalize(sel);
     sqlite3_close(db);
@@ -287,8 +306,12 @@ static int migrate_profiles(tracker *t, const char *stats_path)
                    "INSERT INTO sessions (profile_id, book_id, start_time, end_time,"
                    "  active_seconds, pages_start, pages_end, recovered, sleep_end,"
                    "  pages_read)"
-                   " SELECT COALESCE((SELECT o.profile_id FROM temp.book_owner o"
-                   "                  WHERE o.book_id = s.book_id), 1),"
+                   " SELECT COALESCE("
+                   "  (SELECT p.profile_id FROM temp.book_opens p"
+                   "   WHERE p.book_id = s.book_id AND p.opentime = s.start_time"
+                   "   ORDER BY p.profile_id LIMIT 1),"
+                   "  (SELECT o.profile_id FROM temp.book_owner o"
+                   "   WHERE o.book_id = s.book_id), 1),"
                    "  s.book_id, s.start_time, s.end_time, s.active_seconds,"
                    "  s.pages_start, s.pages_end, s.recovered, s.sleep_end,"
                    "  s.pages_read FROM sessions_old s");
@@ -310,7 +333,8 @@ static int migrate_profiles(tracker *t, const char *stats_path)
         rc = exec1(t->stats, "DROP TABLE sessions_old");
     if (rc == 0 && redo_books)
         rc = exec1(t->stats, "DROP TABLE books_old");
-    sqlite3_exec(t->stats, "DROP TABLE IF EXISTS temp.book_owner", NULL, NULL, NULL);
+    sqlite3_exec(t->stats, "DROP TABLE IF EXISTS temp.book_owner;"
+                           "DROP TABLE IF EXISTS temp.book_opens;", NULL, NULL, NULL);
 
     if (rc != 0) {
         /* Nothing of it was committed: the file is as it was found. */

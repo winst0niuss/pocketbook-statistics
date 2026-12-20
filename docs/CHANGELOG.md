@@ -35,8 +35,11 @@ behind the rules the code keeps is in [DECISIONS.md](DECISIONS.md).
     read and the profile it named.
   - **An existing `statistics.db` is migrated on the first start**, nothing is
     lost. Why: every installation has history, and a file without `profile_id`
-    would have broken every query. Each old session and book goes to the profile
-    that opened the book most recently in the reader's library (profile 1 for a
+    would have broken every query. Each old session goes to the profile whose
+    open of that book in the reader's library is the second the session began
+    (so a book read before profiles existed, then by someone else, keeps its
+    first session with profile 1); a session no profile matches, and each book,
+    goes to the profile that opened the book most recently (profile 1 for a
     single-user reader, a book the library no longer knows, or when no library
     can be read); the hand-set totals go to the profile that holds most of the
     migrated reading. It runs in one transaction, so a failure leaves the file

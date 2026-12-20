@@ -218,8 +218,15 @@ the totals were one sum over everybody.
 - **Migration of a file without profiles** (`migrate_profiles()`, run first in
   `tracker_init()`). `sessions` and `books` change their primary key, which
   SQLite cannot alter in place, so both are renamed, recreated and refilled in
-  one transaction. Old rows do not say whose they were. The guess is the profile
-  that opened the book most recently in the library (oldest open first, so the
+  one transaction. Old rows do not say whose they were. A session is first matched
+  against the library: the profile whose `opentime` for that book is exactly the
+  session's start read it (`temp.book_opens`; the lowest profile on a tie; a
+  profile that never opened the book has 0 and matches nothing). Found on a
+  real reader: a book opened once before profiles existed, then read again by
+  another profile, gave the old session to the newer reader, although the
+  library showed that second to be profile 1's. What no profile matches (a
+  session cut at midnight, say) and every book take the profile that opened the
+  book most recently in the library (oldest open first, so the
   newest overwrites in `temp.book_owner`); a book the library does not know, a
   library that cannot be read, or one without profiles gives profile 1, which is
   exactly right for the single-user readers that are nearly all of them. The

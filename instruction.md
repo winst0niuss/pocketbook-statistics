@@ -149,15 +149,17 @@ shared and can be deleted once every profile is done.
 ### Updating from a version without profiles
 
 The first start of this version converts the statistics you already have: each
-session and book is given to the profile that read the book last, according to
-the reader's library (profile 1 on a reader with a single user). The totals you
+session goes to the profile that opened the book at the very second the session
+began, according to the reader's library; when none did, to the profile that read
+the book last (profile 1 on a reader with a single user). Each book goes to the
+profile that read it last. The totals you
 edited by hand go to the profile with most of the reading. A copy of the old file
 stays next to the new one as `system/pocketbook-statistics/statistics.db.pre-profiles`;
 delete it when you are satisfied.
 
-On a reader with several users this is a best guess: before profiles the app did
-not record whose reading it was, so a book two people read goes to the one who
-opened it last. Reading from now on is recorded exactly.
+On a reader with several users this is partly a best guess: before profiles the
+app did not record whose reading it was, so a session the library cannot place
+goes to whoever opened the book last. Reading from now on is recorded exactly.
 
 ## Reporting a problem
 

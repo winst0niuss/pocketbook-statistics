@@ -1560,6 +1560,81 @@ static void test_migrate_profiles(void)
     unlink(exp_path);
 }
 
+/* A session says when it began, and the library says when each profile opened
+ * the book: where the two are the same second, that profile read it. This is
+ * what happens to a book opened before profiles existed (it stays with profile
+ * 1) and then read again by someone else: the book's newest reader must not
+ * get the old session. Sessions that match no profile follow the newest. */
+static void test_migrate_profiles_by_opentime(void)
+{
+    const char *db_path = "/tmp/bs_test_mig_open.db";
+    const char *exp_path = "/tmp/bs_test_mig_open_explorer.db";
+    char bak[256], sql[512];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+    const long t0 = today_noon() - 5 * 86400;
+
+    /* fill_old_stats: book 7 at t0 and t0+3000, book 8 at t0+6000, book 9 at
+     * t0+9000. Book 7 was opened by profile 1 at t0, then by profile 2 at
+     * t0+3000 (newest); profile 3 has a row for it that was never opened. Book 8 was opened by profile 1 at t0+6000, and later
+     * by profile 3 (newest). Book 9 is in no library row. */
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    ex(exp, "DELETE FROM books_settings;");
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO books_settings VALUES (7,1,'p',0,0,300,%ld,0);"
+             "INSERT INTO books_settings VALUES (7,2,'p',0,0,300,%ld,0);"
+             "INSERT INTO books_settings VALUES (8,1,'p',0,0,300,%ld,0);"
+             "INSERT INTO books_settings VALUES (8,3,'p',0,0,300,%ld,0);"
+             /* the same second in two profiles: the lower one */
+             "INSERT INTO books_settings VALUES (8,2,'p',0,0,300,%ld,0);"
+             /* a row a new profile gets: never opened */
+             "INSERT INTO books_settings VALUES (7,3,'p',0,0,300,0,0);",
+             t0, t0 + 3000, t0 + 6000, t0 + 90000, t0 + 6000);
+    ex(exp, sql);
+    sqlite3_close(exp);
+
+    make_old_stats(db_path, 1);
+    fill_old_stats(db_path, 1);
+    /* One more of book 7 that matches nobody: it goes with the newest reader. */
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO sessions VALUES (7,%ld,%ld,600,1,11,0,5,10)",
+             t0 + 4000, t0 + 4600);
+    ex_path(db_path, sql);
+    /* And one of book 8 before all of its opens but the newest: near, not equal. */
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO sessions VALUES (8,%ld,%ld,600,1,11,0,5,10)",
+             t0 + 5000, t0 + 5600);
+    ex_path(db_path, sql);
+
+    tracker t;
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions") == 6);
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=8 AND start_time=%ld",
+             t0 + 5000);
+    assert(q1(t.stats, sql) == 3);                       /* newest, not nearest */
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=7 AND start_time=%ld", t0);
+    assert(q1(t.stats, sql) == 1);                       /* before profiles */
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=7 AND start_time=%ld",
+             t0 + 3000);
+    assert(q1(t.stats, sql) == 2);
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=8 AND start_time=%ld",
+             t0 + 6000);
+    assert(q1(t.stats, sql) == 1);                       /* not the newest, 3 */
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=7 AND start_time=%ld",
+             t0 + 4000);
+    assert(q1(t.stats, sql) == 2);                       /* no match: newest */
+    assert(q1(t.stats, "SELECT profile_id FROM sessions WHERE book_id=9") == 1);
+    tracker_close(&t);
+
+    unlink(db_path);
+    unlink(bak);
+    unlink(exp_path);
+}
+
 /* The copy of the old file is the first one made and stays so: a second
  * attempt (after a failure, say) must not replace it with a later state. */
 static void test_migrate_profiles_keeps_first_backup(void)
@@ -2174,6 +2249,7 @@ int main(void)
     test_profiles_same_second();
     test_profile_aggregates();
     test_migrate_profiles();
+    test_migrate_profiles_by_opentime();
     test_migrate_profiles_keeps_first_backup();
     test_migrate_profiles_rolls_back();
     test_migrate_profiles_two_processes();
