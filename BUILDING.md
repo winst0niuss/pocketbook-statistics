@@ -63,13 +63,15 @@ Builds and runs `test/test_tracker.c` on the host. The asserts cover the
 session logic (how time is credited, page jumps, sleep, the split at midnight,
 recovery when the daemon was down, a reader switched off inside a book), the
 aggregates behind the screens (the streak, the year grid, per-book time and
-pace, the hand-set totals), the version comparison the updater runs on, the log
+pace, the hand-set totals, two profiles reading side by side and the lookup of
+the signed-in one), the version comparison the updater runs on, the log
 rotation, and the two parts of the daemon that have a host build: whether it
 recognises one of its own in the pidfile, and the marks it leaves for the next
 start. No device needed.
 
 Paths are overridable so the tests can point the code at temporary files:
-`POCKETBOOK_STATISTICS_DB`, `_EXPLORER_DB`, `_PIDFILE`, `_PROC` and `_LOG`.
+`POCKETBOOK_STATISTICS_DB`, `_EXPLORER_DB`, `_PIDFILE`, `_PROC`, `_LOG` and
+`_PROFILE_LINK` (the link to the signed-in profile's directory).
 
 `make test` also runs `tools/check_qml.py`, which catches QML mistakes that pass
 qmllint and then break the app on the device, and `tools/check_i18n.mjs` (needs
@@ -130,7 +132,7 @@ tools/          icon generator, QML checker, catalog checker
 
 - `src/*.c` is plain C shared by the daemon and the Qt app: `tracker.c` derives
   sessions from `explorer-3.db`, `stats_db.c` runs the aggregation queries,
-  `daemon.c` is the poll loop.
+  `daemon.c` is the poll loop, `profile.c` tells which profile is signed in.
 - `qt/src/main.cpp` boots Qt against the device's plugins (QPA `pocketbook2`,
   software rendering), starts the daemon, and loads the QML scene.
 - `qt/src/stats_bridge.cpp` exposes the C stats to QML; `book_cover.cpp` pulls

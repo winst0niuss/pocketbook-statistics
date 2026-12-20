@@ -173,6 +173,81 @@ to the version it already runs — CI fails the tag build for exactly that reaso
 
 ## Invariants
 
+### Profiles
+
+A PocketBook with several users keeps them all in the one `explorer-3.db`:
+`books_settings` has one row per (book, `profileid`), `profiles(id, name)`
+names them, and `system/profiles/.current` — a hidden link — points at the
+directory of the user who is signed in, named after the profile. Until this was
+handled, the newest `opentime` of *any* profile was the book being measured, and
+the totals were one sum over everybody.
+
+- **Attribution is by the row, not by who is signed in.** The tracker takes the
+  newest `opentime`, and that row says whose it is; the session is written to
+  that profile. The daemon needs no idea of who is signed in, and it records
+  everybody for as long as it lives (it survives a change of user — seen on a
+  PB629 with five profiles). What is not credited is the time between two users'
+  sessions: credit comes only from the firmware's own `position_ts`, so the idle
+  hours while somebody else reads are worth nothing to either.
+- **One database with `profile_id`, not one database per profile.** One file
+  means one daemon, one schema, one `catchUp()`, and no path to resolve when the
+  active profile changes under a running daemon. `profile_id` is part of the
+  primary key of `sessions` and `books`, so two users who open the same book in
+  the same second are two rows, and a credit for one cannot land on the other.
+- **Every "previous session of this book" lookup filters by profile.**
+  `prev_pages_end_at()`, `resume_session()`, `close_previous_session()` and
+  `update_session()` are each tested alone with a mutation: removing any one
+  filter must fail a test, because a lookup that finds the other user's row is
+  harmless only as long as the write that follows cannot reach it either, and
+  the first set of tests let three of them pass unnoticed.
+- **Only the interface asks who is active.** `profile_active()` reads the link
+  on every call and caches nothing. A profile that cannot be told (a link that
+  names nobody in `profiles`, a database that cannot be read) shows empty
+  screens, never someone else's figures.
+- **No link at all means one user.** A reader with profiles switched off has no
+  `.current`, and the firmware's own id for its only user is 1. The consequence
+  to remember is that *a wrong link name looks exactly like that*. The first
+  version looked for `current`, without the dot, found nothing, fell back to
+  profile 1, and every screen showed zeros for the reader who was actually
+  signed in as someone else. The link is `.current`; the log now says which path
+  was read and which profile it named, once per change (`profile: link
+  (…/.current -> Elsa) -> id 2`), so this is visible in `app.log` at once.
+- **The hand-set totals are per profile.** The offsets in `meta` carry the
+  profile in their key (`manual_offset_seconds.p2`); the tracking-start marker stays
+  global, since the daemon starts once for everybody.
+- **Migration of a file without profiles** (`migrate_profiles()`, run first in
+  `tracker_init()`). `sessions` and `books` change their primary key, which
+  SQLite cannot alter in place, so both are renamed, recreated and refilled in
+  one transaction. Old rows do not say whose they were. The guess is the profile
+  that opened the book most recently in the library (oldest open first, so the
+  newest overwrites in `temp.book_owner`); a book the library does not know, a
+  library that cannot be read, or one without profiles gives profile 1, which is
+  exactly right for the single-user readers that are nearly all of them. The
+  hand-set totals are one pair of numbers and go to the profile with most
+  migrated sessions.
+  - **The copy is made by SQLite's backup, before the transaction.** The first
+    version read the file with `fopen`; closing that descriptor dropped the
+    process's POSIX locks on the database, and with the daemon and the app
+    starting together the other process wrote into a transaction that was meant
+    to be exclusive (`disk I/O error` on `COMMIT`, one run in five). A connection
+    that is writing cannot be the source of a backup, so it runs first; the copy
+    is kept only if it still has the old shape, and never replaces one that is
+    there, so a late process that already sees the migrated file cannot overwrite
+    the good copy. The storage is FAT, which has no hard links, so this is a
+    check and not an atomic link.
+  - **`BEGIN IMMEDIATE`, checked again inside the lock.** The daemon and the app
+    both come through here; the second waits and finds nothing to do. Both
+    `BEGIN IMMEDIATE` and `COMMIT` are retried when busy: a process that has
+    just migrated goes on to the older fix-ups and holds the file for a while.
+  - **A failure leaves the file as found.** The rename fails if a table of that
+    name exists; the whole thing rolls back, `tracker_init()` fails, and the next
+    start tries again.
+- **A library without `profileid`** is one user, id 1. The two statements that
+  read the library each have the four forms (with or without the hash table,
+  with or without the column), tried in order, and the finished-books query has
+  the same fallback. The alternative — assuming the column — would have stopped
+  tracking altogether on a firmware that has none.
+
 ### Recovered rows
 
 `recovered = 1` rows are wall-clock spans reconstructed when the daemon wasn't
@@ -315,7 +390,8 @@ windows, each under its own page budget, each mostly a shut cover.
 
 Reading done before the app was installed, or on another reader, is invisible
 to it. What is stored is the difference from the measured figure, which is why
-later reading still adds to the total. Writing it into `sessions` would move the
+later reading still adds to the total. The offset belongs to the profile that
+entered it, since the total it corrects is that person's. Writing it into `sessions` would move the
 pace, today's minutes, the calendar, the day panel and the streak. A long press
 rather than a tap, because these cards are read far more often than they are
 edited; steps rather than a keyboard, because the firmware's numeric input is
@@ -409,6 +485,15 @@ and someone who installs a reading tracker and sees an empty evening has no way
 of guessing there was a switch. The `shim-default` marker is written before the
 attempt so a failure is not retried at every launch and a later switch-off is not
 overruled at the next start.
+
+Several profiles share one script and have one `extensions.cfg` each, because
+`system/config` is a link into the signed-in profile's directory. Turning the
+shim off in one profile used to delete the script and so broke the next one's
+entries, which still named it; `remove()` now takes only the entries of the
+active profile and leaves the script where it is. The `shim-default` marker is
+global, so on a reader with several users only the first profile that opens the
+app gets the shim turned on automatically; the others turn it on by hand, and
+it is worth doing in each, because it is also what restarts a daemon that died.
 
 ### The ReadTrack rename
 
