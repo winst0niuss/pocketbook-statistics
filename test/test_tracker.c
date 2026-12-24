@@ -2,6 +2,7 @@
 #include "../src/tracker.h"
 #include "../src/daemon.h"
 #include "../src/log.h"
+#include "../src/profile.h"
 #include "../src/stats_db.h"
 #include "../src/version.h"
 #include <assert.h>
@@ -391,45 +392,45 @@ static void test_streak(void)
     overall_stats o;
 
     /* Nothing at all is no streak, not a crash. */
-    assert(stats_overall(t.stats, &o) == 0 && o.streak_days == 0);
+    assert(stats_overall(t.stats, 1, &o) == 0 && o.streak_days == 0);
 
     /* Today, yesterday, the day before: three. */
     for (int i = 0; i < 3; i++) {
         snprintf(sql, sizeof(sql),
-                 "INSERT INTO sessions (book_id,start_time,end_time,"
+                 "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                  " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                 " VALUES (7,%ld,%ld,600,1,5,0,4)",
+                 " VALUES (1,7,%ld,%ld,600,1,5,0,4)",
                  noon - i * day - 600, noon - i * day);
         ex(t.stats, sql);
     }
-    assert(stats_overall(t.stats, &o) == 0 && o.streak_days == 3);
+    assert(stats_overall(t.stats, 1, &o) == 0 && o.streak_days == 3);
 
     /* A fourth day, but with the fifth missing: the gap ends the run. */
     snprintf(sql, sizeof(sql),
-             "INSERT INTO sessions (book_id,start_time,end_time,"
+             "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
              " active_seconds,pages_start,pages_end,recovered,pages_read)"
-             " VALUES (7,%ld,%ld,600,1,5,0,4)",
+             " VALUES (1,7,%ld,%ld,600,1,5,0,4)",
              noon - 4 * day - 600, noon - 4 * day);
     ex(t.stats, sql);
-    assert(stats_overall(t.stats, &o) == 0 && o.streak_days == 3);
+    assert(stats_overall(t.stats, 1, &o) == 0 && o.streak_days == 3);
 
     /* Nothing read yet today: the run still stands, counted from yesterday.
      * Otherwise every morning would report a broken streak. */
     snprintf(sql, sizeof(sql), "DELETE FROM sessions WHERE end_time = %ld", noon);
     ex(t.stats, sql);
-    assert(stats_overall(t.stats, &o) == 0 && o.streak_days == 2);
+    assert(stats_overall(t.stats, 1, &o) == 0 && o.streak_days == 2);
 
     /* A minute is the floor: seconds spent opening a book to look something up
      * are not a day of reading, and they must not carry a streak either. */
     ex(t.stats, "UPDATE sessions SET active_seconds = 30");
-    assert(stats_overall(t.stats, &o) == 0 && o.streak_days == 0);
+    assert(stats_overall(t.stats, 1, &o) == 0 && o.streak_days == 0);
 
     /* Two days back is already too far to be a run that reaches today. */
     ex(t.stats, "UPDATE sessions SET active_seconds = 600");
     snprintf(sql, sizeof(sql), "DELETE FROM sessions WHERE end_time = %ld",
              noon - day);
     ex(t.stats, sql);
-    assert(stats_overall(t.stats, &o) == 0 && o.streak_days == 0);
+    assert(stats_overall(t.stats, 1, &o) == 0 && o.streak_days == 0);
 
     tracker_close(&t);
     unlink(db_path);
@@ -452,13 +453,13 @@ static void test_manual_totals(void)
     const long noon = today_noon();
     char sql[256];
     snprintf(sql, sizeof(sql),
-             "INSERT INTO sessions (book_id,start_time,end_time,"
+             "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
              " active_seconds,pages_start,pages_end,recovered,pages_read)"
-             " VALUES (7,%ld,%ld,3600,1,30,0,29)", noon - 3600, noon);
+             " VALUES (1,7,%ld,%ld,3600,1,30,0,29)", noon - 3600, noon);
     ex(t.stats, sql);
 
     overall_stats before;
-    assert(stats_overall(t.stats, &before) == 0);
+    assert(stats_overall(t.stats, 1, &before) == 0);
     assert(before.total_hours > 0.99 && before.total_hours < 1.01);
 
     /* A key nobody wrote is no adjustment. */
@@ -474,10 +475,10 @@ static void test_manual_totals(void)
     /* The same rule on the Overview's own pace: an estimate is wall clock
      * reconstructed after the fact, so it may not divide into pages. */
     overall_stats est;
-    ex(t.stats, "INSERT INTO sessions (book_id,start_time,end_time,"
+    ex(t.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                 " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                " VALUES (7,20000,23600,3600,1,900,1,899)");
-    assert(stats_overall(t.stats, &est) == 0);
+                " VALUES (1,7,20000,23600,3600,1,900,1,899)");
+    assert(stats_overall(t.stats, 1, &est) == 0);
     assert(est.pages_per_min == before.pages_per_min);
     assert(est.total_hours > before.total_hours); /* but the hours are real */
     ex(t.stats, "DELETE FROM sessions WHERE start_time=20000");
@@ -485,7 +486,7 @@ static void test_manual_totals(void)
     /* The measurement is untouched: the offset is added where the card is
      * built, and the pace, today and the streak never see it. */
     overall_stats after;
-    assert(stats_overall(t.stats, &after) == 0);
+    assert(stats_overall(t.stats, 1, &after) == 0);
     assert(after.total_hours == before.total_hours);
     assert(after.today_secs == before.today_secs);
     assert(after.pages_per_min == before.pages_per_min);
@@ -545,27 +546,27 @@ static void test_year_days(void)
     const long days[] = {jan1, feb29, dec31, next_year};
     for (unsigned i = 0; i < sizeof(days) / sizeof(days[0]); i++) {
         snprintf(sql, sizeof(sql),
-                 "INSERT INTO sessions (book_id,start_time,end_time,"
+                 "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                  " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                 " VALUES (7,%ld,%ld,900,1,10,0,9)", days[i] - 900, days[i]);
+                 " VALUES (1,7,%ld,%ld,900,1,10,0,9)", days[i] - 900, days[i]);
         ex(t.stats, sql);
     }
 
     unsigned char grid[366];
     memset(grid, 0, sizeof(grid));
-    assert(stats_year_days(t.stats, 2024, grid, 366) == 3);
+    assert(stats_year_days(t.stats, 1, 2024, grid, 366) == 3);
     assert(grid[0] == 1);   /* 1 January is index 0 */
     assert(grid[59] == 1);  /* 29 February, which only a leap year has */
     assert(grid[365] == 1); /* 31 December of a 366-day year */
     /* Nothing from the year after it. */
     memset(grid, 0, sizeof(grid));
-    assert(stats_year_days(t.stats, 2025, grid, 365) == 1);
+    assert(stats_year_days(t.stats, 1, 2025, grid, 365) == 1);
     assert(grid[2] == 1);
 
     /* A day under the minute does not count, here or in the streak. */
     ex(t.stats, "UPDATE sessions SET active_seconds = 30");
     memset(grid, 0, sizeof(grid));
-    assert(stats_year_days(t.stats, 2024, grid, 366) == 0);
+    assert(stats_year_days(t.stats, 1, 2024, grid, 366) == 0);
 
     tracker_close(&t);
     unlink(db_path);
@@ -699,23 +700,23 @@ static void test_stats_book(void)
     int64_t secs = -1;
     double ppm = -1;
     /* A book with nothing recorded answers zero, not a stale value. */
-    stats_book(t.stats, 7, &secs, &ppm);
+    stats_book(t.stats, 1, 7, &secs, &ppm);
     assert(secs == 0 && ppm == 0);
 
     /* Sixty pages over an hour: one page a minute. */
-    ex(t.stats, "INSERT INTO sessions (book_id,start_time,end_time,"
+    ex(t.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                 " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                " VALUES (7,1000,4600,3600,1,61,0,60)");
-    stats_book(t.stats, 7, &secs, &ppm);
+                " VALUES (1,7,1000,4600,3600,1,61,0,60)");
+    stats_book(t.stats, 1, 7, &secs, &ppm);
     assert(secs == 3600);
     assert(ppm > 0.99 && ppm < 1.01);
 
     /* An estimate counts in the total, never in the pace: it is wall clock
      * reconstructed after the fact and carries no pages. */
-    ex(t.stats, "INSERT INTO sessions (book_id,start_time,end_time,"
+    ex(t.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                 " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                " VALUES (7,5000,8600,3600,NULL,NULL,1,0)");
-    stats_book(t.stats, 7, &secs, &ppm);
+                " VALUES (1,7,5000,8600,3600,NULL,NULL,1,0)");
+    stats_book(t.stats, 1, 7, &secs, &ppm);
     assert(secs == 7200);
     assert(ppm > 0.99 && ppm < 1.01);
 
@@ -724,25 +725,25 @@ static void test_stats_book(void)
      * seeded pages_read skips them and tracker_recover() writes none. The
      * point of the filter is that a row like this one — a future bug, or a
      * database edited by hand — cannot bend the pace. */
-    ex(t.stats, "INSERT INTO sessions (book_id,start_time,end_time,"
+    ex(t.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                 " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                " VALUES (7,9000,12600,3600,1,500,1,499)");
-    stats_book(t.stats, 7, &secs, &ppm);
+                " VALUES (1,7,9000,12600,3600,1,500,1,499)");
+    stats_book(t.stats, 1, 7, &secs, &ppm);
     assert(secs == 10800);            /* it counts toward the total */
     assert(ppm > 0.99 && ppm < 1.01); /* and not toward the pace */
     ex(t.stats, "DELETE FROM sessions WHERE start_time=9000");
 
     /* Another book's reading is not this book's. */
-    ex(t.stats, "INSERT INTO sessions (book_id,start_time,end_time,"
+    ex(t.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                 " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                " VALUES (8,1000,4600,3600,1,300,0,299)");
-    stats_book(t.stats, 7, &secs, &ppm);
+                " VALUES (1,8,1000,4600,3600,1,300,0,299)");
+    stats_book(t.stats, 1, 7, &secs, &ppm);
     assert(secs == 7200);
     assert(ppm > 0.99 && ppm < 1.01);
 
     /* And nothing before tracking started is history at all. */
     set_since(t.stats, "6000");
-    stats_book(t.stats, 7, &secs, &ppm);
+    stats_book(t.stats, 1, 7, &secs, &ppm);
     assert(secs == 3600); /* only the estimate, which ends at 8600 */
     assert(ppm == 0);     /* and it has no pages to make a pace from */
 
@@ -950,6 +951,829 @@ static void test_version_compare(void)
     assert(version_compare("2.1.0-beta2", "2.1.0") == 0);
 }
 
+/* ---- profiles ----------------------------------------------------------- */
+
+static void set_row(sqlite3 *db, int profile, long open, long pos, int cpage)
+{
+    char sql[256];
+    snprintf(sql, sizeof(sql),
+             "UPDATE books_settings SET opentime=%ld, position_ts=%ld, cpage=%d"
+             " WHERE bookid=7 AND profileid=%d", open, pos, cpage, profile);
+    ex(db, sql);
+}
+
+static sqlite3 *make_two_profile_explorer(const char *path)
+{
+    unlink(path);
+    sqlite3 *db;
+    assert(sqlite3_open(path, &db) == SQLITE_OK);
+    ex(db, "CREATE TABLE books_impl (id INTEGER PRIMARY KEY, title TEXT, author TEXT);"
+           "CREATE TABLE files (book_id INTEGER, storageid INTEGER, fast_hash BLOB);"
+           "CREATE TABLE books_fast_hashes (fast_hash BLOB PRIMARY KEY, book_id INTEGER);"
+           "CREATE TABLE books_settings (bookid INTEGER, profileid INTEGER,"
+           " position TEXT, position_ts INTEGER, cpage INTEGER, npage INTEGER,"
+           " opentime INTEGER, completed INTEGER);"
+           "CREATE TABLE profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);");
+    ex(db, "INSERT INTO profiles VALUES (1,'default'),(2,'Elsa'),(3,'Clara'),(4,'Emilio'),"
+           " (5,'elsa');"
+           "INSERT INTO books_impl VALUES (7,'Gemeinsam','Autorin');"
+           "INSERT INTO books_settings VALUES (7,1,'p',0,0,300,0,0);"
+           "INSERT INTO books_settings VALUES (7,2,'p',0,0,300,0,0);");
+    return db;
+}
+
+/* One reader, two users, the same book. The sessions of each stay their own:
+ * whoever's row is the newest is who is measured, the other's figures do not
+ * move, and neither borrows the other's pages. Nothing here knows who is signed
+ * in — the tracker is told only what the firmware's rows say. */
+static void test_profiles_apart(void)
+{
+    const char *exp_path = "/tmp/bs_test_prof_explorer.db";
+    const char *db_path = "/tmp/bs_test_prof.db";
+    unlink(db_path);
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    tracker t;
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    set_since(t.stats, "0");
+
+    const long t0 = today_noon();
+    pb_state s;
+    char sql[256];
+
+    /* Profile 1 opens the book and reads ten minutes, ten pages. */
+    set_row(exp, 1, t0, t0, 10);
+    assert(tracker_read_state(exp_path, &s) == 0);
+    assert(s.profileid == 1 && s.bookid == 7);
+    assert(tracker_observe(&t, &s) == 1);
+    set_row(exp, 1, t0, t0 + 600, 20);
+    assert(tracker_read_state(exp_path, &s) == 0);
+    assert(tracker_observe(&t, &s) == 2);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=1") == 600);
+
+    /* The reader is put down and the other user signs in; the app is opened
+     * there, which builds a fresh tracker. The newest row is still profile 1's
+     * and nothing has moved, so nothing is credited — to anyone. */
+    tracker_close(&t);
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    assert(tracker_read_state(exp_path, &s) == 0 && s.profileid == 1);
+    assert(tracker_observe(&t, &s) == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id <> 1") == 0);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=1") == 600);
+
+    /* Profile 2 opens the same book. The position the firmware kept for them is
+     * older than the open, and later than where profile 1's session ended — the
+     * very window that would have been credited to the other session had the
+     * lookup of "the session before this one" not been kept to one profile. */
+    set_row(exp, 2, t0 + 3000, t0 + 2000, 40);
+    assert(tracker_read_state(exp_path, &s) == 0);
+    assert(s.profileid == 2 && s.opentime == t0 + 3000);
+    assert(tracker_observe(&t, &s) == 1);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=2") == 1);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=2") == 0);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=1") == 600);
+    assert(q1(t.stats, "SELECT end_time FROM sessions WHERE profile_id=1") == t0 + 600);
+    /* Their first page is their own, not where the other's session ended (20). */
+    assert(q1(t.stats, "SELECT pages_start FROM sessions WHERE profile_id=2") == 40);
+
+    /* Profile 2 reads five minutes. */
+    set_row(exp, 2, t0 + 3000, t0 + 3300, 45);
+    assert(tracker_read_state(exp_path, &s) == 0);
+    assert(tracker_observe(&t, &s) == 2);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=2") == 300);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=1") == 600);
+
+    /* Every figure is one person's. */
+    overall_stats o1, o2, o3;
+    assert(stats_overall(t.stats, 1, &o1) == 0);
+    assert(stats_overall(t.stats, 2, &o2) == 0);
+    assert(stats_overall(t.stats, 3, &o3) == 0);
+    assert(o1.total_hours > 599 / 3600.0 && o1.total_hours < 601 / 3600.0);
+    assert(o2.total_hours > 299 / 3600.0 && o2.total_hours < 301 / 3600.0);
+    assert(o3.total_hours == 0);
+    int64_t secs;
+    double ppm;
+    stats_book(t.stats, 1, 7, &secs, &ppm);
+    assert(secs == 600);
+    stats_book(t.stats, 2, 7, &secs, &ppm);
+    assert(secs == 300);
+    stats_book(t.stats, 3, 7, &secs, &ppm);
+    assert(secs == 0);
+
+    /* The copy of each user's page and finished flag is theirs too. */
+    snprintf(sql, sizeof(sql), "SELECT cpage FROM books WHERE profile_id=1 AND book_id=7");
+    assert(q1(t.stats, sql) == 20);
+    snprintf(sql, sizeof(sql), "SELECT cpage FROM books WHERE profile_id=2 AND book_id=7");
+    assert(q1(t.stats, sql) == 45);
+
+    /* What a screen may read of the open book: its user's row, never the
+     * newest one of the reader — and nobody's for a profile with no reading. */
+    assert(tracker_read_state_for(exp_path, 1, &s) == 0 && s.opentime == t0);
+    assert(tracker_read_state_for(exp_path, 2, &s) == 0 && s.opentime == t0 + 3000);
+    assert(tracker_read_state_for(exp_path, 3, &s) == 1);
+    assert(tracker_read_state_for(exp_path, -1, &s) == 0 && s.profileid == 2);
+
+    tracker_close(&t);
+    sqlite3_close(exp);
+    unlink(exp_path);
+    unlink(db_path);
+}
+
+/* After a power cut, what the firmware left is reconstructed row by row, and
+ * each row belongs to the profile it carries. */
+static void test_profiles_recover(void)
+{
+    const char *exp_path = "/tmp/bs_test_prof_rec_explorer.db";
+    const char *db_path = "/tmp/bs_test_prof_rec.db";
+    unlink(db_path);
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    const long t0 = today_noon();
+    char sql[512];
+    ex(exp, "INSERT INTO books_impl VALUES (8,'Zweitbuch','B'),(9,'Drittbuch','C');");
+    /* Profile 1 read book 7 and profile 2 book 8, both long closed; book 9 is
+     * the one open right now (profile 2's) and is not a reconstruction. */
+    ex(exp, "DELETE FROM books_settings;");
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO books_settings VALUES (7,1,'p',%ld,50,300,%ld,0);"
+             "INSERT INTO books_settings VALUES (8,2,'p',%ld,20,100,%ld,0);"
+             "INSERT INTO books_settings VALUES (9,2,'p',%ld,5,100,%ld,0);",
+             t0 - 8000, t0 - 9000, t0 - 4000, t0 - 5000, t0 - 50, t0 - 100);
+    ex(exp, sql);
+
+    tracker t;
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    assert(tracker_recover(&t) == 2);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=1 AND book_id=7") == 1);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=2 AND book_id=8") == 1);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=1 AND book_id=8") == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=2 AND book_id=7") == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE book_id=9") == 0);
+    tracker_close(&t);
+    sqlite3_close(exp);
+    unlink(exp_path);
+    unlink(db_path);
+}
+
+static pb_state crafted(int profile, long open, long pos, int cpage)
+{
+    pb_state s;
+    memset(&s, 0, sizeof(s));
+    s.bookid = 7;
+    s.profileid = profile;
+    s.opentime = open;
+    s.position_ts = pos;
+    s.cpage = cpage;
+    s.npage = 300;
+    snprintf(s.title, sizeof(s.title), "Gemeinsam");
+    return s;
+}
+
+/* Each step that looks a session up does it inside one profile, and each is
+ * tested on its own: they would otherwise cover for one another, since a lookup
+ * that finds the wrong user's row is harmless as long as the write that
+ * follows it cannot reach that row either. */
+static void test_profiles_lookups(void)
+{
+    const char *db_path = "/tmp/bs_test_prof_lookup.db";
+    unlink(db_path);
+    tracker t;
+    assert(tracker_init(&t, db_path, "") == 0);
+    set_since(t.stats, "0");
+    const long t0 = today_noon();
+    pb_state s;
+
+    /* Profile 2 read this book earlier: ten pages, sixteen minutes. */
+    s = crafted(2, t0 - 10000, t0 - 10000, 5);
+    assert(tracker_observe(&t, &s) == 1);
+    s = crafted(2, t0 - 10000, t0 - 9000, 15);
+    assert(tracker_observe(&t, &s) == 2);
+    /* Profile 1 read it later, in between. */
+    s = crafted(1, t0, t0, 10);
+    assert(tracker_observe(&t, &s) == 1);
+    s = crafted(1, t0, t0 + 600, 20);
+    assert(tracker_observe(&t, &s) == 2);
+
+    /* Profile 2 reopens it. Their position is stale — saved after the end of
+     * their own last session, and before profile 1's began. The reading in
+     * between is theirs, and it goes to their session, not to the newest one
+     * of the book (which is profile 1's, and whose end is later than this
+     * save: "already closed", so nothing would be credited at all). */
+    s = crafted(2, t0 + 3000, t0 - 8000, 25);
+    assert(tracker_observe(&t, &s) == 1);
+    char sql[256];
+    snprintf(sql, sizeof(sql),
+             "SELECT end_time FROM sessions WHERE profile_id=2 AND start_time=%ld",
+             t0 - 10000);
+    assert(q1(t.stats, sql) == t0 - 8000);
+    snprintf(sql, sizeof(sql),
+             "SELECT active_seconds FROM sessions WHERE profile_id=2 AND start_time=%ld",
+             t0 - 10000);
+    assert(q1(t.stats, sql) == 2000);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=1") == 600);
+
+    /* A session of another user that begins after this one's open is not this
+     * one's to resume: profile 1 has a session starting at t0 + 5000, profile 2
+     * opens the book at t0 + 4000 and has none at or after that. */
+    s = crafted(1, t0 + 5000, t0 + 5000, 10);
+    assert(tracker_observe(&t, &s) == 1);
+    tracker_close(&t);
+    assert(tracker_init(&t, db_path, "") == 0);
+    s = crafted(2, t0 + 4000, t0 + 4100, 30);
+    assert(tracker_observe(&t, &s) == 1); /* a new session, not profile 1's resumed */
+    snprintf(sql, sizeof(sql),
+             "SELECT COUNT(*) FROM sessions WHERE profile_id=2 AND start_time=%ld",
+             t0 + 4000);
+    assert(q1(t.stats, sql) == 1);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE profile_id=1") == 600);
+
+    tracker_close(&t);
+    unlink(db_path);
+}
+
+/* Two users who opened the same book in the same second have a session each,
+ * under the same (book, start): the key carries the profile, and a credit for
+ * one must not land on the other. */
+static void test_profiles_same_second(void)
+{
+    const char *db_path = "/tmp/bs_test_prof_same.db";
+    unlink(db_path);
+    tracker t;
+    assert(tracker_init(&t, db_path, "") == 0);
+    set_since(t.stats, "0");
+    const long t0 = today_noon();
+    pb_state s;
+
+    s = crafted(1, t0, t0, 10);
+    assert(tracker_observe(&t, &s) == 1);
+    s = crafted(2, t0, t0, 10);
+    assert(tracker_observe(&t, &s) == 1);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions") == 2);
+
+    s = crafted(1, t0, t0 + 600, 20);
+    assert(tracker_observe(&t, &s) == 2);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=1") == 600);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=2") == 0);
+
+    s = crafted(2, t0, t0 + 300, 15);
+    assert(tracker_observe(&t, &s) == 2);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=1") == 600);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE profile_id=2") == 300);
+
+    tracker_close(&t);
+    unlink(db_path);
+}
+
+/* The aggregates, profile against profile: the same table, the same days, and
+ * a figure per person that the other's reading does not touch. */
+static void test_profile_aggregates(void)
+{
+    const char *db_path = "/tmp/bs_test_prof_aggr.db";
+    unlink(db_path);
+    tracker t;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    set_since(t.stats, "0");
+
+    const long noon = today_noon();
+    const long day = 86400;
+    char sql[256];
+    /* Profile 1: today and the two days before, ten minutes and 20 pages each
+     * time. Profile 2: only today, five minutes and 15 pages. */
+    for (int i = 0; i < 3; i++) {
+        snprintf(sql, sizeof(sql),
+                 "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
+                 " active_seconds,pages_start,pages_end,recovered,pages_read)"
+                 " VALUES (1,7,%ld,%ld,600,1,21,0,20)",
+                 noon - i * day - 600, noon - i * day);
+        ex(t.stats, sql);
+    }
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
+             " active_seconds,pages_start,pages_end,recovered,pages_read)"
+             " VALUES (2,7,%ld,%ld,300,1,16,0,15)", noon - 300, noon);
+    ex(t.stats, sql);
+
+    overall_stats o1, o2, o3;
+    assert(stats_overall(t.stats, 1, &o1) == 0);
+    assert(stats_overall(t.stats, 2, &o2) == 0);
+    assert(stats_overall(t.stats, 3, &o3) == 0);
+    assert(o1.streak_days == 3 && o2.streak_days == 1 && o3.streak_days == 0);
+    assert(stats_streak_days(t.stats, 1) == 3);
+    assert(stats_streak_days(t.stats, 2) == 1);
+    assert(o1.today_secs == 600 && o2.today_secs == 300 && o3.today_secs == 0);
+    /* 20 pages in ten minutes is 2 a minute; 15 in five is 3. */
+    assert(o1.pages_per_min > 1.99 && o1.pages_per_min < 2.01);
+    assert(o2.pages_per_min > 2.99 && o2.pages_per_min < 3.01);
+    assert(o3.pages_per_min == 0);
+
+    /* The year's grid: the days of this year that fall in the three. */
+    time_t now = time(NULL);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    int in_year = 0;
+    for (int i = 0; i < 3; i++) {
+        time_t d = (time_t)(noon - i * day);
+        struct tm dl;
+        localtime_r(&d, &dl);
+        if (dl.tm_year == lt.tm_year)
+            in_year++;
+    }
+    unsigned char grid[366];
+    memset(grid, 0, sizeof(grid));
+    assert(stats_year_days(t.stats, 1, lt.tm_year + 1900, grid, 366) == in_year);
+    memset(grid, 0, sizeof(grid));
+    assert(stats_year_days(t.stats, 2, lt.tm_year + 1900, grid, 366) == 1);
+    memset(grid, 0, sizeof(grid));
+    assert(stats_year_days(t.stats, 3, lt.tm_year + 1900, grid, 366) == 0);
+
+    tracker_close(&t);
+    unlink(db_path);
+}
+
+/* The hand-set offsets are one person's, like the figures they adjust. */
+static void test_profile_keys(void)
+{
+    const char *db_path = "/tmp/bs_test_prof_keys.db";
+    unlink(db_path);
+    tracker t;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    char k1[64], k2[64], k1b[64];
+    stats_profile_key(k1, sizeof(k1), META_OFFSET_SECONDS, 1);
+    stats_profile_key(k2, sizeof(k2), META_OFFSET_SECONDS, 2);
+    stats_profile_key(k1b, sizeof(k1b), META_OFFSET_BOOKS, 1);
+    assert(strcmp(k1, k2) != 0 && strcmp(k1, k1b) != 0);
+    assert(stats_meta_set_int(t.stats, k1, 3600) == 0);
+    assert(stats_meta_set_int(t.stats, k2, 7200) == 0);
+    assert(stats_meta_int(t.stats, k1) == 3600);
+    assert(stats_meta_int(t.stats, k2) == 7200);
+    stats_profile_key(k2, sizeof(k2), META_OFFSET_SECONDS, 3);
+    assert(stats_meta_int(t.stats, k2) == 0);
+    tracker_close(&t);
+    unlink(db_path);
+}
+
+/* Which profile is signed in: the `current` link names a directory, the
+ * directory is a row of `profiles`. */
+static void test_profile_active(void)
+{
+    const char *dir = "/tmp/bs_test_profiles_dir";
+    const char *link = "/tmp/bs_test_profiles_dir/current";
+    const char *exp_path = "/tmp/bs_test_prof_active.db";
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    assert(system(cmd) == 0);
+    assert(mkdir(dir, 0755) == 0);
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    sqlite3_close(exp);
+    setenv("POCKETBOOK_STATISTICS_PROFILE_LINK", link, 1);
+    assert(strcmp(profile_link_path(), link) == 0);
+
+    char name[64];
+    /* The way the firmware makes it: an absolute path to the profile. */
+    assert(symlink("/mnt/ext1/system/profiles/Elsa", link) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == 2);
+    assert(strcmp(name, "Elsa") == 0);
+    /* No name wanted. */
+    assert(profile_active(exp_path, NULL, 0) == 2);
+
+    unlink(link);
+    assert(symlink("/mnt/ext1/system/profiles/Elsa/", link) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == 2);
+    unlink(link);
+    assert(symlink("../Clara", link) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == 3);
+    assert(strcmp(name, "Clara") == 0);
+    unlink(link);
+    assert(symlink("/mnt/ext1/system/profiles/default", link) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == 1);
+    /* Case alone is still the same person, and the name is the table's. */
+    unlink(link);
+    assert(symlink("/mnt/ext1/system/profiles/emilio", link) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == 4);
+    assert(strcmp(name, "Emilio") == 0);
+
+    /* Two names that differ only by case: the exact one is the one meant. */
+    unlink(link);
+    assert(symlink("/mnt/ext1/system/profiles/elsa", link) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == 5);
+    unlink(link);
+    assert(symlink("/mnt/ext1/system/profiles/ELSA", link) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == 2); /* none exact: first */
+
+    /* A directory the table does not know is nobody, not the default. */
+    unlink(link);
+    assert(symlink("/mnt/ext1/system/profiles/Nobody", link) == 0);
+    name[0] = 'x';
+    assert(profile_active(exp_path, name, sizeof(name)) == PROFILE_UNKNOWN);
+    assert(name[0] == '\0');
+
+    /* The link is fine and the database cannot say who that is. */
+    unlink(link);
+    assert(symlink("/mnt/ext1/system/profiles/Elsa", link) == 0);
+    assert(profile_active("/tmp/bs_test_prof_nonexistent.db", name, sizeof(name)) ==
+           PROFILE_UNKNOWN);
+    sqlite3 *bare;
+    assert(sqlite3_open(exp_path, &bare) == SQLITE_OK);
+    ex(bare, "DROP TABLE profiles;");
+    sqlite3_close(bare);
+    assert(profile_active(exp_path, name, sizeof(name)) == PROFILE_UNKNOWN);
+
+    /* Something that is there but is not a link cannot be followed. */
+    unlink(link);
+    assert(mkdir(link, 0755) == 0);
+    assert(profile_active(exp_path, name, sizeof(name)) == PROFILE_UNKNOWN);
+    rmdir(link);
+
+    /* No link at all: profiles are off, one user, the firmware's own id. */
+    exp = make_two_profile_explorer(exp_path);
+    sqlite3_close(exp);
+    assert(profile_active(exp_path, name, sizeof(name)) == PROFILE_DEFAULT_ID);
+    assert(strcmp(name, "default") == 0);
+    assert(profile_active("/tmp/bs_test_prof_nonexistent.db", name, sizeof(name)) ==
+           PROFILE_DEFAULT_ID);
+    assert(strcmp(name, "default") == 0);
+
+    /* On the device the link is the hidden one. */
+    assert(strstr(PROFILES_CURRENT_LINK, "/profiles/.current") != NULL);
+
+    unsetenv("POCKETBOOK_STATISTICS_PROFILE_LINK");
+    assert(strcmp(profile_link_path(), PROFILES_CURRENT_LINK) == 0);
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    assert(system(cmd) == 0);
+    unlink(exp_path);
+}
+
+static long q1_path(const char *path, const char *sql)
+{
+    sqlite3 *db;
+    assert(sqlite3_open(path, &db) == SQLITE_OK);
+    long v = q1(db, sql);
+    sqlite3_close(db);
+    return v;
+}
+
+static void ex_path(const char *path, const char *sql)
+{
+    sqlite3 *db;
+    assert(sqlite3_open(path, &db) == SQLITE_OK);
+    ex(db, sql);
+    sqlite3_close(db);
+}
+
+/* ---- migration from a database without profiles ------------------------- */
+
+/* statistics.db exactly as 2.1.1 wrote it: no profile in any key. */
+static void make_old_stats(const char *path, int with_late_columns)
+{
+    unlink(path);
+    char bak[256];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", path);
+    unlink(bak);
+    sqlite3 *db;
+    assert(sqlite3_open(path, &db) == SQLITE_OK);
+    ex(db, with_late_columns
+               ? "CREATE TABLE sessions (book_id INTEGER NOT NULL,"
+                 " start_time INTEGER NOT NULL, end_time INTEGER NOT NULL,"
+                 " active_seconds INTEGER NOT NULL DEFAULT 0, pages_start INTEGER,"
+                 " pages_end INTEGER, recovered INTEGER NOT NULL DEFAULT 0,"
+                 " sleep_end INTEGER NOT NULL DEFAULT 0,"
+                 " pages_read INTEGER NOT NULL DEFAULT 0,"
+                 " PRIMARY KEY (book_id, start_time));"
+               /* the first versions: neither of the two later columns */
+               : "CREATE TABLE sessions (book_id INTEGER NOT NULL,"
+                 " start_time INTEGER NOT NULL, end_time INTEGER NOT NULL,"
+                 " active_seconds INTEGER NOT NULL DEFAULT 0, pages_start INTEGER,"
+                 " pages_end INTEGER, recovered INTEGER NOT NULL DEFAULT 0,"
+                 " PRIMARY KEY (book_id, start_time));");
+    ex(db, "CREATE TABLE books (book_id INTEGER PRIMARY KEY, title TEXT,"
+           " author TEXT, cover TEXT, cpage INTEGER, npage INTEGER,"
+           " completed INTEGER, last_seen INTEGER);"
+           "CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER);");
+    sqlite3_close(db);
+}
+
+static void fill_old_stats(const char *path, int with_late_columns)
+{
+    sqlite3 *db;
+    assert(sqlite3_open(path, &db) == SQLITE_OK);
+    const long t0 = today_noon() - 5 * 86400;
+    char sql[512];
+    /* Book 7 twice, book 8 once, book 9 once. */
+    const long starts[] = {t0, t0 + 3000, t0 + 6000, t0 + 9000};
+    const int books[] = {7, 7, 8, 9};
+    for (int i = 0; i < 4; i++) {
+        if (with_late_columns)
+            snprintf(sql, sizeof(sql),
+                     "INSERT INTO sessions VALUES (%d,%ld,%ld,600,1,11,0,5,10)",
+                     books[i], starts[i], starts[i] + 600);
+        else
+            snprintf(sql, sizeof(sql),
+                     "INSERT INTO sessions VALUES (%d,%ld,%ld,600,1,11,0)",
+                     books[i], starts[i], starts[i] + 600);
+        ex(db, sql);
+    }
+    ex(db, "INSERT INTO books VALUES (7,'Gemeinsam','A','c7',10,300,0,1),"
+           " (8,'Nur Clara','B','c8',5,200,1,1), (9,'Unbekannt','C','c9',1,100,0,1);"
+           "INSERT INTO meta VALUES ('tracking_since', 1000),"
+           " ('manual_offset_seconds', 7200), ('manual_offset_books', 5);");
+    sqlite3_close(db);
+}
+
+static void test_migrate_profiles(void)
+{
+    const char *db_path = "/tmp/bs_test_mig.db";
+    const char *exp_path = "/tmp/bs_test_mig_explorer.db";
+    char bak[256];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+
+    /* The library: book 7 was read by profiles 1 and 2, profile 2 more
+     * recently; book 8 only by 3; book 9 is not in it at all. */
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    ex(exp, "DELETE FROM books_settings;"
+            "INSERT INTO books_settings VALUES (7,1,'p',0,0,300,1000,0);"
+            "INSERT INTO books_settings VALUES (7,2,'p',0,0,300,5000,0);"
+            "INSERT INTO books_settings VALUES (8,3,'p',0,0,300,2000,0);");
+    sqlite3_close(exp);
+
+    for (int late = 0; late <= 1; late++) {
+        make_old_stats(db_path, late);
+        fill_old_stats(db_path, late);
+
+        tracker t;
+        assert(tracker_init(&t, db_path, exp_path) == 0);
+
+        /* Every old session has an owner: the book's newest reader, else 1. */
+        assert(q1(t.stats, "SELECT COUNT(*) FROM sessions") == 4);
+        assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=2 AND book_id=7") == 2);
+        assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=3 AND book_id=8") == 1);
+        assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=1 AND book_id=9") == 1);
+        assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=0") == 0);
+        /* Nothing else about a session changed. */
+        assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions") == 2400);
+        assert(q1(t.stats, "SELECT SUM(pages_read) FROM sessions") == (late ? 40 : 0) ||
+               late == 0);
+        /* The books follow, one row per (profile, book). */
+        assert(q1(t.stats, "SELECT COUNT(*) FROM books") == 3);
+        assert(q1(t.stats, "SELECT completed FROM books WHERE profile_id=3 AND book_id=8") == 1);
+        /* The hand-set totals went to the profile with most of the reading. */
+        assert(q1(t.stats, "SELECT value FROM meta WHERE key='manual_offset_seconds.p2'") == 7200);
+        assert(q1(t.stats, "SELECT value FROM meta WHERE key='manual_offset_books.p2'") == 5);
+        assert(q1(t.stats, "SELECT COUNT(*) FROM meta WHERE key LIKE 'manual_offset_%' AND key NOT LIKE '%.p%'") == 0);
+        assert(q1(t.stats, "SELECT value FROM meta WHERE key='tracking_since'") == 1000);
+        /* The old tables are gone, and the aggregates see the new ones. */
+        assert(q1(t.stats, "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%\\_old' ESCAPE '\\'") == 0);
+        overall_stats o;
+        assert(stats_overall(t.stats, 2, &o) == 0);
+        assert(o.total_hours > 1199 / 3600.0 && o.total_hours < 1201 / 3600.0);
+        assert(stats_overall(t.stats, 4, &o) == 0 && o.total_hours == 0);
+
+        /* A copy of the old file was kept, and it is the old shape. */
+        sqlite3 *b;
+        assert(sqlite3_open(bak, &b) == SQLITE_OK);
+        assert(q1(b, "SELECT COUNT(*) FROM sessions") == 4);
+        assert(q1(b, "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='profile_id'") == 0);
+        sqlite3_close(b);
+
+        /* Doing it again changes nothing, and does not touch the copy. */
+        tracker_close(&t);
+        long before = q1_path(db_path, "SELECT COUNT(*) FROM sessions");
+        ex_path(db_path, "UPDATE sessions SET active_seconds = 1 WHERE book_id = 9");
+        assert(tracker_init(&t, db_path, exp_path) == 0);
+        assert(q1(t.stats, "SELECT COUNT(*) FROM sessions") == before);
+        assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE book_id = 9") == 1);
+        assert(sqlite3_open(bak, &b) == SQLITE_OK);
+        assert(q1(b, "SELECT active_seconds FROM sessions WHERE book_id = 9") == 600);
+        sqlite3_close(b);
+        tracker_close(&t);
+    }
+
+    /* No library to ask (the app was started without one): all of it is
+     * profile 1's, which is what a reader with a single user has. */
+    make_old_stats(db_path, 1);
+    fill_old_stats(db_path, 1);
+    tracker t;
+    assert(tracker_init(&t, db_path, "") == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=1") == 4);
+    assert(q1(t.stats, "SELECT value FROM meta WHERE key='manual_offset_seconds.p1'") == 7200);
+    tracker_close(&t);
+
+    unlink(db_path);
+    unlink(bak);
+    unlink(exp_path);
+}
+
+/* A session says when it began, and the library says when each profile opened
+ * the book: where the two are the same second, that profile read it. This is
+ * what happens to a book opened before profiles existed (it stays with profile
+ * 1) and then read again by someone else: the book's newest reader must not
+ * get the old session. Sessions that match no profile follow the newest. */
+static void test_migrate_profiles_by_opentime(void)
+{
+    const char *db_path = "/tmp/bs_test_mig_open.db";
+    const char *exp_path = "/tmp/bs_test_mig_open_explorer.db";
+    char bak[256], sql[512];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+    const long t0 = today_noon() - 5 * 86400;
+
+    /* fill_old_stats: book 7 at t0 and t0+3000, book 8 at t0+6000, book 9 at
+     * t0+9000. Book 7 was opened by profile 1 at t0, then by profile 2 at
+     * t0+3000 (newest); profile 3 has a row for it that was never opened. Book 8 was opened by profile 1 at t0+6000, and later
+     * by profile 3 (newest). Book 9 is in no library row. */
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    ex(exp, "DELETE FROM books_settings;");
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO books_settings VALUES (7,1,'p',0,0,300,%ld,0);"
+             "INSERT INTO books_settings VALUES (7,2,'p',0,0,300,%ld,0);"
+             "INSERT INTO books_settings VALUES (8,1,'p',0,0,300,%ld,0);"
+             "INSERT INTO books_settings VALUES (8,3,'p',0,0,300,%ld,0);"
+             /* the same second in two profiles: the lower one */
+             "INSERT INTO books_settings VALUES (8,2,'p',0,0,300,%ld,0);"
+             /* a row a new profile gets: never opened */
+             "INSERT INTO books_settings VALUES (7,3,'p',0,0,300,0,0);",
+             t0, t0 + 3000, t0 + 6000, t0 + 90000, t0 + 6000);
+    ex(exp, sql);
+    sqlite3_close(exp);
+
+    make_old_stats(db_path, 1);
+    fill_old_stats(db_path, 1);
+    /* One more of book 7 that matches nobody: it goes with the newest reader. */
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO sessions VALUES (7,%ld,%ld,600,1,11,0,5,10)",
+             t0 + 4000, t0 + 4600);
+    ex_path(db_path, sql);
+    /* And one of book 8 before all of its opens but the newest: near, not equal. */
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO sessions VALUES (8,%ld,%ld,600,1,11,0,5,10)",
+             t0 + 5000, t0 + 5600);
+    ex_path(db_path, sql);
+
+    tracker t;
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions") == 6);
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=8 AND start_time=%ld",
+             t0 + 5000);
+    assert(q1(t.stats, sql) == 3);                       /* newest, not nearest */
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=7 AND start_time=%ld", t0);
+    assert(q1(t.stats, sql) == 1);                       /* before profiles */
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=7 AND start_time=%ld",
+             t0 + 3000);
+    assert(q1(t.stats, sql) == 2);
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=8 AND start_time=%ld",
+             t0 + 6000);
+    assert(q1(t.stats, sql) == 1);                       /* not the newest, 3 */
+    snprintf(sql, sizeof(sql),
+             "SELECT profile_id FROM sessions WHERE book_id=7 AND start_time=%ld",
+             t0 + 4000);
+    assert(q1(t.stats, sql) == 2);                       /* no match: newest */
+    assert(q1(t.stats, "SELECT profile_id FROM sessions WHERE book_id=9") == 1);
+    tracker_close(&t);
+
+    unlink(db_path);
+    unlink(bak);
+    unlink(exp_path);
+}
+
+/* The copy of the old file is the first one made and stays so: a second
+ * attempt (after a failure, say) must not replace it with a later state. */
+static void test_migrate_profiles_keeps_first_backup(void)
+{
+    const char *db_path = "/tmp/bs_test_mig_keep.db";
+    char bak[256];
+    make_old_stats(db_path, 1);
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+    /* A copy from an earlier attempt: old shape, one session. */
+    make_old_stats(bak, 1);
+    ex_path(bak, "INSERT INTO sessions VALUES (1,100,200,10,1,2,0,0,0)");
+    fill_old_stats(db_path, 1); /* four sessions */
+
+    tracker t;
+    assert(tracker_init(&t, db_path, "") == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions") == 4);
+    tracker_close(&t);
+    assert(q1_path(bak, "SELECT COUNT(*) FROM sessions") == 1);
+
+    unlink(db_path);
+    unlink(bak);
+}
+
+/* A migration that cannot finish leaves the file as it was found, and says so
+ * by failing; a later start, once whatever was in the way is gone, does it. */
+static void test_migrate_profiles_rolls_back(void)
+{
+    const char *db_path = "/tmp/bs_test_mig_fail.db";
+    make_old_stats(db_path, 1);
+    fill_old_stats(db_path, 1);
+    /* Something already called sessions_old: the rename cannot happen. */
+    ex_path(db_path, "CREATE TABLE sessions_old (x INTEGER)");
+
+    tracker t;
+    assert(tracker_init(&t, db_path, "") != 0);
+    tracker_close(&t);
+
+    sqlite3 *db;
+    assert(sqlite3_open(db_path, &db) == SQLITE_OK);
+    assert(q1(db, "SELECT COUNT(*) FROM sessions") == 4);
+    assert(q1(db, "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='profile_id'") == 0);
+    assert(q1(db, "SELECT COUNT(*) FROM meta WHERE key='manual_offset_seconds'") == 1);
+    sqlite3_close(db);
+
+    ex_path(db_path, "DROP TABLE sessions_old");
+    assert(tracker_init(&t, db_path, "") == 0);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE profile_id=1") == 4);
+    tracker_close(&t);
+
+    char bak[256];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+    unlink(db_path);
+    unlink(bak);
+}
+
+/* The daemon and the app both open the file, and both arrive at the migration.
+ * Whichever is second waits and finds it done. */
+static void test_migrate_profiles_two_processes(void)
+{
+    const char *db_path = "/tmp/bs_test_mig_race.db";
+    make_old_stats(db_path, 1);
+    sqlite3 *db;
+    assert(sqlite3_open(db_path, &db) == SQLITE_OK);
+    ex(db, "BEGIN");
+    for (int i = 0; i < 400; i++) {
+        char sql[200];
+        snprintf(sql, sizeof(sql),
+                 "INSERT INTO sessions VALUES (%d,%d,%d,60,1,2,0,0,1)", 7 + i % 5,
+                 1000 + i * 100, 1060 + i * 100);
+        ex(db, sql);
+    }
+    ex(db, "COMMIT");
+    sqlite3_close(db);
+
+    pid_t kids[3];
+    for (int i = 0; i < 3; i++) {
+        kids[i] = fork();
+        assert(kids[i] >= 0);
+        if (kids[i] == 0) {
+            tracker t;
+            int rc = tracker_init(&t, db_path, "");
+            if (rc == 0)
+                tracker_close(&t);
+            _exit(rc == 0 ? 0 : 1);
+        }
+    }
+    for (int i = 0; i < 3; i++) {
+        int status = 0;
+        assert(waitpid(kids[i], &status, 0) == kids[i]);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    assert(sqlite3_open(db_path, &db) == SQLITE_OK);
+    assert(q1(db, "SELECT COUNT(*) FROM sessions") == 400);
+    assert(q1(db, "SELECT COUNT(*) FROM sessions WHERE profile_id=1") == 400);
+    sqlite3_close(db);
+
+    char bak[256];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+    unlink(db_path);
+    unlink(bak);
+}
+
+/* A firmware from before profiles has no profileid column at all: the reading
+ * is still tracked, for the one user there is. */
+static void test_firmware_without_profiles(void)
+{
+    const char *exp_path = "/tmp/bs_test_noprof_explorer.db";
+    const char *db_path = "/tmp/bs_test_noprof.db";
+    unlink(exp_path);
+    unlink(db_path);
+    sqlite3 *exp;
+    assert(sqlite3_open(exp_path, &exp) == SQLITE_OK);
+    ex(exp, "CREATE TABLE books_impl (id INTEGER PRIMARY KEY, title TEXT, author TEXT);"
+            "CREATE TABLE files (book_id INTEGER, storageid INTEGER, fast_hash BLOB);"
+            "CREATE TABLE books_fast_hashes (fast_hash BLOB PRIMARY KEY, book_id INTEGER);"
+            "CREATE TABLE books_settings (bookid INTEGER, position TEXT,"
+            " position_ts INTEGER, cpage INTEGER, npage INTEGER,"
+            " opentime INTEGER, completed INTEGER);"
+            "INSERT INTO books_impl VALUES (3,'Altbuch','Autorin');"
+            "INSERT INTO books_fast_hashes VALUES (x'aabb',3);"
+            "INSERT INTO books_settings VALUES (3,'p',2000,5,200,1900,0);");
+
+    pb_state s;
+    assert(tracker_read_state(exp_path, &s) == 0);
+    assert(s.bookid == 3 && s.profileid == 1);
+    assert(tracker_read_state_for(exp_path, 1, &s) == 0 && s.bookid == 3);
+    assert(tracker_read_state_for(exp_path, 2, &s) == 1); /* nobody else */
+
+    tracker t;
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    assert(tracker_recover(&t) >= 0);
+    s.profileid = 1;
+    tracker_close(&t);
+
+    sqlite3_close(exp);
+    unlink(exp_path);
+    unlink(db_path);
+}
+
 int main(void)
 {
     /* Fixed zone: the day-boundary logic is local-time based. */
@@ -1099,18 +1923,18 @@ int main(void)
      * the pre-marker database: nothing gets filtered out. */
     overall_stats o;
     set_since(t.stats, "0");
-    assert(stats_overall(t.stats, &o) == 0);
+    assert(stats_overall(t.stats, 1, &o) == 0);
     assert(o.total_hours > 0);
 
     /* Everything before tracking started is reconstructed from the firmware's
      * last-open timestamps, not measured, so no view may count it. */
     ex(t.stats, "DELETE FROM sessions");
     set_since(t.stats, "strftime('%s','now','-1 days')");
-    ex(t.stats, "INSERT INTO sessions (book_id,start_time,end_time,active_seconds,recovered)"
-                " VALUES (7, strftime('%s','now','-5 days'),"
+    ex(t.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,active_seconds,recovered)"
+                " VALUES (1,7, strftime('%s','now','-5 days'),"
                 "            strftime('%s','now','-5 days'), 3600, 1),"
-                "        (7, strftime('%s','now'), strftime('%s','now'), 1800, 0)");
-    assert(stats_overall(t.stats, &o) == 0);
+                "        (1,7, strftime('%s','now'), strftime('%s','now'), 1800, 0)");
+    assert(stats_overall(t.stats, 1, &o) == 0);
     assert(o.total_hours > 0.49 && o.total_hours < 0.51); /* only the 1800 s row */
     assert(stats_tracking_since(t.stats) > 0);
 
@@ -1170,8 +1994,8 @@ int main(void)
     /* An earlier session of the same book, so the 30 pages turned since then
      * are the evidence the credit is measured against. */
     snprintf(sql, sizeof(sql),
-             "INSERT INTO sessions (book_id,start_time,end_time,active_seconds,"
-             " pages_start,pages_end,recovered) VALUES (7,%ld,%ld,600,15,20,0)",
+             "INSERT INTO sessions (profile_id,book_id,start_time,end_time,active_seconds,"
+             " pages_start,pages_end,recovered) VALUES (1,7,%ld,%ld,600,15,20,0)",
              mid - 90000, mid - 89400);
     ex(t.stats, sql);
     set_state(exp, mid - 1800, mid + 180, 50); /* 23:30 -> 00:03, 30 pages */
@@ -1203,8 +2027,8 @@ int main(void)
      * stamped it. */
     ex(t.stats, "DELETE FROM sessions");
     snprintf(sql, sizeof(sql),
-             "INSERT INTO sessions (book_id,start_time,end_time,active_seconds,"
-             " pages_start,pages_end,recovered) VALUES (7,%ld,%ld,1980,20,50,0)",
+             "INSERT INTO sessions (profile_id,book_id,start_time,end_time,active_seconds,"
+             " pages_start,pages_end,recovered) VALUES (1,7,%ld,%ld,1980,20,50,0)",
              mid - 1800, mid + 180);
     ex(t.stats, sql);
     ex(t.stats, "DELETE FROM meta WHERE key='midnight_split_1_6_3'");
@@ -1378,7 +2202,7 @@ int main(void)
 
     /* And the pace is built on that column, so it stays a reading speed. */
     set_since(jumper.stats, "0");
-    assert(stats_overall(jumper.stats, &o) == 0);
+    assert(stats_overall(jumper.stats, 1, &o) == 0);
     assert(o.pages_per_min > 1.0 && o.pages_per_min < 1.5);
 
     /* Pages are credited only where seconds are. A session first seen with no
@@ -1400,9 +2224,9 @@ int main(void)
      * is seeded once from the two positions. Only once — a window that was all
      * jump must not be handed its distance back on the next open. */
     ex(jumper.stats, "DELETE FROM sessions");
-    ex(jumper.stats, "INSERT INTO sessions (book_id,start_time,end_time,"
+    ex(jumper.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,"
                      " active_seconds,pages_start,pages_end,recovered,pages_read)"
-                     " VALUES (7,100,700,600,10,40,0,0)");
+                     " VALUES (1,7,100,700,600,10,40,0,0)");
     ex(jumper.stats, "DELETE FROM meta WHERE key='pages_read_1_6_5'");
     tracker_close(&jumper);
     assert(tracker_init(&jumper, ST_DB, EXP_DB) == 0);
@@ -1419,6 +2243,19 @@ int main(void)
     test_year_days();
     test_stats_book();
     test_legacy_schema();
+    test_profiles_apart();
+    test_profiles_recover();
+    test_profiles_lookups();
+    test_profiles_same_second();
+    test_profile_aggregates();
+    test_migrate_profiles();
+    test_migrate_profiles_by_opentime();
+    test_migrate_profiles_keeps_first_backup();
+    test_migrate_profiles_rolls_back();
+    test_migrate_profiles_two_processes();
+    test_firmware_without_profiles();
+    test_profile_keys();
+    test_profile_active();
     test_log_rotation();
     test_paths();
     test_daemon_alive();

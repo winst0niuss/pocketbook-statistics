@@ -18,6 +18,7 @@
 
 extern "C" {
 #include "daemon.h"
+#include "profile.h"
 #include "stats_db.h"
 #include "tracker.h"
 }
@@ -56,8 +57,10 @@ StatsBridge::~StatsBridge()
  * So take the reading ourselves before every aggregate. It costs one read-only
  * query against explorer-3 and at most one INSERT OR IGNORE plus one UPDATE:
  * this is the same tracker the daemon runs, sessions are keyed on
- * (book_id, start_time), and a row can only gain seconds the firmware has
- * already recorded. Both processes writing at once is fine — tracker_init sets
+ * (profile_id, book_id, start_time), and a row can only gain seconds the
+ * firmware has already recorded. It measures the newest row whoever's it is:
+ * the session it finds may well belong to the user who put the reader down
+ * before this one signed in, and it is written under that user. Both processes writing at once is fine — tracker_init sets
  * a busy timeout — and they cannot double-count the same gap, because
  * position_ts does not advance while the reader is closed. */
 void StatsBridge::catchUp()
@@ -78,6 +81,26 @@ void StatsBridge::catchUp()
     if (tracker_read_state(t.explorer_path, &s) == 0)
         tracker_observe(&t, &s);
     tracker_close(&t);
+}
+
+int StatsBridge::activeProfile(QString *name) const
+{
+    char buf[128];
+    const int id = profile_active(explorer_db_path(), buf, sizeof(buf));
+    if (name)
+        *name = QString::fromUtf8(buf);
+    return id;
+}
+
+QVariantMap StatsBridge::profile()
+{
+    QString name;
+    const int id = activeProfile(&name);
+    QVariantMap m;
+    m[QStringLiteral("known")] = id != PROFILE_UNKNOWN;
+    m[QStringLiteral("id")] = id;
+    m[QStringLiteral("name")] = name;
+    return m;
 }
 
 namespace {
@@ -290,7 +313,7 @@ bool sameBook(const QStringList &a, const QStringList &b)
 /* Finished books straight from the firmware DB: completed_ts is set by the
  * firmware exactly on "mark as read" (DB trigger). Cover extraction is the
  * expensive part, so callers that only need dates/counts skip it. */
-QList<FinishedBook> finishedBooks(bool withCovers)
+QList<FinishedBook> finishedBooks(bool withCovers, int profile)
 {
     QList<FinishedBook> out;
     sqlite3 *db = openExplorer();
@@ -303,10 +326,21 @@ QList<FinishedBook> finishedBooks(bool withCovers)
         " EXISTS(SELECT 1 FROM files f WHERE f.book_id = b.id),"
         " IFNULL(b.author,''), IFNULL(s.npage,0)"
         " FROM books_settings s JOIN books_impl b ON b.id = s.bookid"
-        " WHERE s.completed = 1 AND s.completed_ts > 0"
+        " WHERE s.completed = 1 AND s.completed_ts > 0 AND s.profileid = ?1"
+        " ORDER BY s.completed_ts";
+    /* A firmware without profiles has no such column and one user, whose id is
+     * the firmware's own 1: the same list, kept for that profile only. */
+    const char *sqlNoProfiles =
+        "SELECT date(s.completed_ts,'unixepoch','localtime'), IFNULL(b.title,'?'),"
+        " EXISTS(SELECT 1 FROM files f WHERE f.book_id = b.id),"
+        " IFNULL(b.author,''), IFNULL(s.npage,0)"
+        " FROM books_settings s JOIN books_impl b ON b.id = s.bookid"
+        " WHERE s.completed = 1 AND s.completed_ts > 0 AND ?1 = 1"
         " ORDER BY s.completed_ts";
     sqlite3_stmt *st = nullptr;
-    if (sqlite3_prepare_v2(db, sql, -1, &st, nullptr) == SQLITE_OK) {
+    if ((sqlite3_prepare_v2(db, sql, -1, &st, nullptr) == SQLITE_OK ||
+         sqlite3_prepare_v2(db, sqlNoProfiles, -1, &st, nullptr) == SQLITE_OK) &&
+        sqlite3_bind_int(st, 1, profile) == SQLITE_OK) {
         while (sqlite3_step(st) == SQLITE_ROW) {
             const QDate day = QDate::fromString(
                 QString::fromUtf8(reinterpret_cast<const char *>(
@@ -369,9 +403,15 @@ QVariantMap StatsBridge::overall()
     if (!db_)
         return {};
     catchUp();
+    const int profile = activeProfile();
+    if (profile == PROFILE_UNKNOWN)
+        return {};
     overall_stats o;
-    stats_overall(db_, &o);
+    stats_overall(db_, profile, &o);
     QVariantMap m;
+    char offSecs[64], offBooks[64];
+    stats_profile_key(offSecs, sizeof(offSecs), META_OFFSET_SECONDS, profile);
+    stats_profile_key(offBooks, sizeof(offBooks), META_OFFSET_BOOKS, profile);
     /* Per hour, not per minute: a real reading speed is 0.1 pages a minute,
      * which reads as a broken counter. The same number as 6 pages an hour
      * reads as a fact. */
@@ -386,9 +426,9 @@ QVariantMap StatsBridge::overall()
      * Today's minutes, the pace and everything the other screens show stay as
      * they were measured. */
     m[QStringLiteral("totalHours")] =
-        o.total_hours + stats_meta_int(db_, META_OFFSET_SECONDS) / 3600.0;
+        o.total_hours + stats_meta_int(db_, offSecs) / 3600.0;
     m[QStringLiteral("booksFinished")] =
-        finishedBooks(false).size() + int(stats_meta_int(db_, META_OFFSET_BOOKS));
+        finishedBooks(false, profile).size() + int(stats_meta_int(db_, offBooks));
     /* Days in a row, for the line the About screen opens with. */
     m[QStringLiteral("streakDays")] = o.streak_days;
 
@@ -401,8 +441,12 @@ QVariantMap StatsBridge::currentBook()
         return {};
     catchUp();
     QVariantMap m;
+    /* The open book is the active user's, not whoever's was opened last: a
+     * title is as private as a figure. */
+    const int profile = activeProfile();
     pb_state s;
-    if (tracker_read_state(explorer_db_path(), &s) != 0) {
+    if (profile == PROFILE_UNKNOWN ||
+        tracker_read_state_for(explorer_db_path(), profile, &s) != 0) {
         m[QStringLiteral("ok")] = false;
         return m;
     }
@@ -436,10 +480,10 @@ QVariantMap StatsBridge::currentBook()
      * today's minutes instead. */
     int64_t bsecs = 0;
     double bppm = 0;
-    stats_book(db_, s.bookid, &bsecs, &bppm);
+    stats_book(db_, profile, s.bookid, &bsecs, &bppm);
     if (bppm <= 0) {
         overall_stats o;
-        stats_overall(db_, &o);
+        stats_overall(db_, profile, &o);
         bppm = o.pages_per_min;
     }
     qlonglong left = 0;
@@ -455,6 +499,9 @@ QVariantMap StatsBridge::month(int year, int mon)
     if (!db_)
         return {};
     catchUp();
+    const int profile = activeProfile();
+    if (profile == PROFILE_UNKNOWN)
+        return {};
     QVariantMap m;
     const QDate first(year, mon, 1);
     const int ndays = first.daysInMonth();
@@ -470,8 +517,10 @@ QVariantMap StatsBridge::month(int year, int mon)
         "SELECT CAST(strftime('%d', s.end_time,'unixepoch','localtime') AS INTEGER),"
         " MIN(IFNULL(b.title,'?')), MAX(IFNULL(b.cover,'')), SUM(s.active_seconds),"
         " MAX(IFNULL(b.author,''))"
-        " FROM sessions s LEFT JOIN books b ON b.book_id = s.book_id"
-        " WHERE strftime('%Y-%m', s.end_time,'unixepoch','localtime')"
+        " FROM sessions s LEFT JOIN books b"
+        "   ON b.book_id = s.book_id AND b.profile_id = s.profile_id"
+        " WHERE s.profile_id = ?3"
+        " AND strftime('%Y-%m', s.end_time,'unixepoch','localtime')"
         "   = printf('%04d-%02d',?1,?2)"
         " AND s.end_time >= " TRACKED_SINCE_SQL
         " GROUP BY 1, lower(trim(IFNULL(b.title,'?')))"
@@ -483,6 +532,7 @@ QVariantMap StatsBridge::month(int year, int mon)
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) == SQLITE_OK) {
         sqlite3_bind_int(st, 1, year);
         sqlite3_bind_int(st, 2, mon);
+        sqlite3_bind_int(st, 3, profile);
         while (sqlite3_step(st) == SQLITE_ROW) {
             int d = sqlite3_column_int(st, 0);
             if (d < 1 || d > ndays)
@@ -517,7 +567,7 @@ QVariantMap StatsBridge::month(int year, int mon)
      * nothing before meta.tracking_since is history. They carry no reading
      * time: the firmware dates the finish, it does not say how long the day's
      * reading was. */
-    const QList<FinishedBook> finished = finishedBooks(true);
+    const QList<FinishedBook> finished = finishedBooks(true, profile);
     for (const FinishedBook &fb : finished) {
         if (fb.day.year() != year || fb.day.month() != mon)
             continue;
@@ -598,6 +648,9 @@ QVariantMap StatsBridge::year(int y)
     if (!db_)
         return {};
     catchUp();
+    const int profile = activeProfile();
+    if (profile == PROFILE_UNKNOWN)
+        return {};
     QVariantMap m;
     const QDate first(y, 1, 1);
     const int ndays = first.daysInYear();
@@ -607,9 +660,9 @@ QVariantMap StatsBridge::year(int y)
     m[QStringLiteral("firstWeekday")] = first.dayOfWeek() - 1;
 
     QVector<unsigned char> days(ndays, 0);
-    const int readDays = stats_year_days(db_, y, days.data(), ndays);
+    const int readDays = stats_year_days(db_, profile, y, days.data(), ndays);
     m[QStringLiteral("readDays")] = readDays;
-    m[QStringLiteral("current")] = stats_streak_days(db_);
+    m[QStringLiteral("current")] = stats_streak_days(db_, profile);
 
     int best = 0, run = 0;
     for (int i = 0; i < ndays; i++) {
@@ -653,25 +706,36 @@ void StatsBridge::setTotalHours(double hours)
 {
     if (!db_)
         return;
+    /* Each person's own adjustment: with nobody identified there is nobody to
+     * write it for. */
+    const int profile = activeProfile();
+    if (profile == PROFILE_UNKNOWN)
+        return;
+    char key[64];
+    stats_profile_key(key, sizeof(key), META_OFFSET_SECONDS, profile);
     if (hours < 0) {
-        stats_meta_set_int(db_, META_OFFSET_SECONDS, 0);
+        stats_meta_set_int(db_, key, 0);
         return;
     }
     overall_stats o;
-    stats_overall(db_, &o);
-    stats_meta_set_int(db_, META_OFFSET_SECONDS,
-                       qRound64((hours - o.total_hours) * 3600.0));
+    stats_overall(db_, profile, &o);
+    stats_meta_set_int(db_, key, qRound64((hours - o.total_hours) * 3600.0));
 }
 
 void StatsBridge::setBooksFinished(int books)
 {
     if (!db_)
         return;
+    const int profile = activeProfile();
+    if (profile == PROFILE_UNKNOWN)
+        return;
+    char key[64];
+    stats_profile_key(key, sizeof(key), META_OFFSET_BOOKS, profile);
     if (books < 0) {
-        stats_meta_set_int(db_, META_OFFSET_BOOKS, 0);
+        stats_meta_set_int(db_, key, 0);
         return;
     }
-    stats_meta_set_int(db_, META_OFFSET_BOOKS, books - finishedBooks(false).size());
+    stats_meta_set_int(db_, key, books - finishedBooks(false, profile).size());
 }
 
 /* The Overview's book card is a shortcut back into the reader. Nothing here

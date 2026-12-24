@@ -89,6 +89,12 @@ private slots:
     void aLegacyCoverKeyStillResolves();
     void theBookFileBeatsTheFirmwareCache();
     void theVariantThatStillHasAFileWins();
+    void profileNamesTheActiveOne();
+    void anotherProfilesReadingIsNotShown();
+    void anUnknownProfileShowsNothing();
+    void manualTotalsBelongToTheirProfile();
+    void currentBookIsTheActiveProfilesOwn();
+    void aFirmwareWithoutProfilesStillCountsFinishedBooks();
 
 private:
     Device *device_ = nullptr;
@@ -603,4 +609,139 @@ void TestStatsBridge::theVariantThatStillHasAFileWins()
 }
 
 QTEST_GUILESS_MAIN(TestStatsBridge)
+/* ---- profiles ----------------------------------------------------------- */
+
+void TestStatsBridge::profileNamesTheActiveOne()
+{
+    StatsBridge stats;
+    QVariantMap p = stats.profile();
+    QVERIFY(p.value(QStringLiteral("known")).toBool());
+    QCOMPARE(p.value(QStringLiteral("id")).toInt(), 1);
+    QCOMPARE(p.value(QStringLiteral("name")).toString(), QStringLiteral("default"));
+
+    addProfile(device_->explorerDb(), 2, QStringLiteral("Elsa"));
+    device_->setProfile(QStringLiteral("Elsa"));
+    p = stats.profile();
+    QVERIFY(p.value(QStringLiteral("known")).toBool());
+    QCOMPARE(p.value(QStringLiteral("id")).toInt(), 2);
+    QCOMPARE(p.value(QStringLiteral("name")).toString(), QStringLiteral("Elsa"));
+}
+
+/* Two people share the reader and the database; each sees their own reading and
+ * nobody else's: totals, streak, year grid and the calendar. */
+void TestStatsBridge::anotherProfilesReadingIsNotShown()
+{
+    addProfile(device_->explorerDb(), 2, QStringLiteral("Elsa"));
+    const QDate today = QDate::currentDate();
+    insertSession(device_->statsDb(),
+                  {1, noonOn(today), noonOn(today) + 3600, 3600, 60, 0, 1});
+    insertSession(device_->statsDb(),
+                  {1, noonOn(today.addDays(-1)), noonOn(today.addDays(-1)) + 1800,
+                   1800, 30, 0, 2});
+    insertOwnBook(device_->statsDb(), 1, QStringLiteral("Mine"), QString(), QString(), 1);
+    insertOwnBook(device_->statsDb(), 1, QStringLiteral("Hers"), QString(), QString(), 2);
+
+    StatsBridge stats;
+    QCOMPARE(stats.overall().value(QStringLiteral("totalHours")).toDouble(), 1.0);
+    QCOMPARE(stats.overall().value(QStringLiteral("streakDays")).toInt(), 1);
+    QCOMPARE(stats.year(today.year()).value(QStringLiteral("readDays")).toInt(), 1);
+
+    device_->setProfile(QStringLiteral("Elsa"));
+    QCOMPARE(stats.overall().value(QStringLiteral("totalHours")).toDouble(), 0.5);
+    QCOMPARE(stats.overall().value(QStringLiteral("todaySecs")).toInt(), 0);
+    QCOMPARE(stats.year(today.year()).value(QStringLiteral("readDays")).toInt(), 1);
+    const QDate d = today.addDays(-1);
+    if (d.month() == today.month()) {
+        const QVariantList books = booksOn(stats.month(today.year(), today.month()), d.day());
+        QCOMPARE(books.size(), 1);
+        QCOMPARE(books.first().toMap().value(QStringLiteral("title")).toString(),
+                 QStringLiteral("Hers"));
+    }
+}
+
+/* A link that names nobody the firmware knows is not "the default": an empty
+ * screen is better than someone else's figures. */
+void TestStatsBridge::anUnknownProfileShowsNothing()
+{
+    insertSession(device_->statsDb(),
+                  {1, noonOn(QDate::currentDate()), noonOn(QDate::currentDate()) + 3600,
+                   3600, 60, 0, 1});
+    device_->setProfile(QStringLiteral("Stranger"));
+
+    StatsBridge stats;
+    QVERIFY(!stats.profile().value(QStringLiteral("known")).toBool());
+    QVERIFY(stats.overall().isEmpty());
+    QVERIFY(stats.year(QDate::currentDate().year()).isEmpty());
+    QVERIFY(stats.month(QDate::currentDate().year(), QDate::currentDate().month()).isEmpty());
+    QVERIFY(!stats.currentBook().value(QStringLiteral("ok")).toBool());
+}
+
+/* The hand-set totals are a person's own figures. */
+void TestStatsBridge::manualTotalsBelongToTheirProfile()
+{
+    addProfile(device_->explorerDb(), 2, QStringLiteral("Elsa"));
+    insertSession(device_->statsDb(),
+                  {1, noonOn(QDate::currentDate()), noonOn(QDate::currentDate()) + 3600,
+                   3600, 0, 0, 1});
+    insertSession(device_->statsDb(),
+                  {1, noonOn(QDate::currentDate()), noonOn(QDate::currentDate()) + 1800,
+                   1800, 0, 0, 2});
+    StatsBridge stats;
+    stats.setTotalHours(50);
+    stats.setBooksFinished(9);
+    QCOMPARE(stats.overall().value(QStringLiteral("totalHours")).toDouble(), 50.0);
+
+    device_->setProfile(QStringLiteral("Elsa"));
+    QCOMPARE(stats.overall().value(QStringLiteral("totalHours")).toDouble(), 0.5);
+    QCOMPARE(stats.overall().value(QStringLiteral("booksFinished")).toInt(), 0);
+
+    device_->setProfile(QStringLiteral("default"));
+    QCOMPARE(stats.overall().value(QStringLiteral("totalHours")).toDouble(), 50.0);
+    QCOMPARE(stats.overall().value(QStringLiteral("booksFinished")).toInt(), 9);
+}
+
+/* Same book open in two profiles: the card shows the active profile's. */
+void TestStatsBridge::currentBookIsTheActiveProfilesOwn()
+{
+    addProfile(device_->explorerDb(), 2, QStringLiteral("Elsa"));
+    BookRow mine;
+    mine.id = 4;
+    mine.title = QStringLiteral("Der Steppenwolf");
+    mine.opentime = noonOn(QDate::currentDate());
+    mine.positionTs = mine.opentime + 60;
+    mine.cpage = 50;
+    mine.npage = 200;
+    insertBook(device_->explorerDb(), mine);
+    BookRow hers = mine;
+    hers.profile = 2;
+    hers.opentime = mine.opentime + 5000;   /* the newer open of the two */
+    hers.positionTs = hers.opentime + 60;
+    hers.cpage = 100;
+    insertSettings(device_->explorerDb(), hers);
+
+    StatsBridge stats;
+    QCOMPARE(stats.currentBook().value(QStringLiteral("percent")).toInt(), 25);
+    device_->setProfile(QStringLiteral("Elsa"));
+    QCOMPARE(stats.currentBook().value(QStringLiteral("percent")).toInt(), 50);
+}
+
+/* A library from before profiles: no column, no table, no link — the reader's
+ * one user is profile 1, and the books they finished are counted. */
+void TestStatsBridge::aFirmwareWithoutProfilesStillCountsFinishedBooks()
+{
+    BookRow b;
+    b.id = 1;
+    b.title = QStringLiteral("Done");
+    b.completed = 1;
+    b.completedTs = 1000;
+    insertBook(device_->explorerDb(), b);
+    removeProfileSupport(device_->explorerDb());
+    device_->setProfileLink(QString());
+
+    StatsBridge stats;
+    QCOMPARE(stats.overall().value(QStringLiteral("booksFinished")).toInt(), 1);
+    QVERIFY(stats.profile().value(QStringLiteral("known")).toBool());
+    QCOMPARE(stats.profile().value(QStringLiteral("id")).toInt(), 1);
+}
+
 #include "tst_stats_bridge.moc"

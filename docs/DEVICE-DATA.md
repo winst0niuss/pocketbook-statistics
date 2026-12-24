@@ -32,6 +32,7 @@ noticed.
 |---|---|---|
 | `books_impl` | 223 | title, author, `firstauthor`, `series`, `numinseries`, `size`, `isbn`, `ts_added`, `sort_title`, `hidden` |
 | `books_settings` | 84 | the reading state: `position`, `position_ts`, `cpage`, `npage`, `opentime`, `completed`, `completed_ts`, `favorite`, `favorite_ts` — one row per (book, profile) |
+| `profiles` | — | `id`, `name` — one row per user; `default` (id 1) is the single user of a reader with profiles switched off |
 | `files` | 9 | `filename`, `folder_id`, `storageid`, `size`, `modification_time`, `fast_hash`, `ext` — **only files that exist right now** |
 | `books_fast_hashes` | 223 | `fast_hash` → `book_id`; the join to everything outside this database |
 | `genres` / `booktogenre` | 18 / 25 | genre names (`sf_social`, `sf_detective`…) and their book links |
@@ -40,6 +41,16 @@ noticed.
 | `timestamps` | 106 | library rescan marks — `time` only, `description` is empty in practice |
 | `file_props` | 344 | per-hash key/value pairs, `prop_type` 3/4/9/10/11/14; values are opaque short ints and UUIDs |
 | `social`, `tags2`, `sync_data` | 0 | ReadRate/cloud features, unused on this device |
+
+**Profiles.** `books_settings.profileid` is the key to `profiles.id`, and the
+user who is signed in is named by a **hidden link**,
+`/mnt/ext1/system/profiles/.current`, that points at that user's directory
+(`system/profiles/<name>/`, the name as it stands in `profiles.name`). From a
+Windows computer the link shows up as `.current.lnk`; on the reader it is a plain link.
+`system/config` resolves through it, which is why `extensions.cfg` and
+`view.json` exist once per profile. A reader with profiles switched off has no
+link at all. The app reads it with `readlink()` at every call, because the
+signed-in user can change under a running process.
 
 **Field coverage matters more than the schema.** Out of 84 `books_settings`
 rows: 78 have a `position`, 75 have `cpage`/`npage`, 79 have an `opentime`, 26

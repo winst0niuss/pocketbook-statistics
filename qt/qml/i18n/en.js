@@ -44,6 +44,8 @@ var strings = {
 
     "about.section": "ABOUT",
     "about.streak": "You've read {n} {days} in a row!",
+    "about.profile": "Profile: {name}",
+    "about.profileUnknown": "Profile not detected \u2014 no statistics are shown.",
     "about.check": "Check for update",
     "about.install": "Install {version}",
     "about.connecting": "Bringing Wi-Fi up…",

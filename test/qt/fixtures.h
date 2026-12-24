@@ -29,6 +29,13 @@ public:
     void write(const QString &absolute, const QByteArray &content) const;
     QByteArray read(const QString &absolute) const;
 
+    /* The profile the reader is "logged in" as: system/profiles/current is a
+     * link to a directory named after it, as on the device. A fresh device is
+     * on "default" (id 1 in the profiles table createExplorer seeds). */
+    void setProfile(const QString &name) const;
+    /* A link that points nowhere known, or no link at all (an empty name). */
+    void setProfileLink(const QString &target) const;
+
 private:
     QTemporaryDir dir_;
 };
@@ -59,9 +66,15 @@ QByteArray cbz(const QList<QPair<QString, QByteArray>> &pages);
 /* explorer-3.db as the firmware keeps it: the tables and columns this app
  * reads, and nothing else. Empty — the seeders below fill it. */
 void createExplorer(const QString &path);
+/* The library of a firmware from before profiles: no profiles table and no
+ * profileid in books_settings. */
+void removeProfileSupport(const QString &explorerPath);
+/* A row in the profiles table, next to the seeded (1, "default"). */
+void addProfile(const QString &explorerPath, int id, const QString &name);
 
 struct BookRow {
     qint64 id = 1;
+    int profile = 1;           /* books_settings.profileid */
     QString title;
     QString author;
     QString hash;              /* hex, as books_fast_hashes stores it */
@@ -78,6 +91,8 @@ struct BookRow {
 };
 
 void insertBook(const QString &explorerPath, const BookRow &book);
+/* Only the books_settings row, for a book another profile already inserted. */
+void insertSettings(const QString &explorerPath, const BookRow &book);
 
 /* Our own statistics.db, created by the tracker itself so the schema is the one
  * that ships. */
@@ -90,11 +105,12 @@ struct SessionRow {
     qint64 activeSeconds = 0;
     int pagesRead = 0;
     int recovered = 0;
+    int profile = 1;           /* last, so the positional initialisers still read */
 };
 
 void insertSession(const QString &statsPath, const SessionRow &session);
 /* The `books` table our own DB keeps, which is what the calendar joins titles
  * and cover keys from. */
 void insertOwnBook(const QString &statsPath, qint64 bookId, const QString &title,
-                   const QString &author, const QString &coverKey);
+                   const QString &author, const QString &coverKey, int profile = 1);
 void setMeta(const QString &statsPath, const QString &key, qint64 value);

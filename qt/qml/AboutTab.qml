@@ -27,11 +27,17 @@ Item {
      * app, not about the reading. */
     property var ov: ({})
 
+    /* Whose figures these are: {known, id, name}. The reader keeps every user's
+     * reading in one place and shows each only their own, so the screen says
+     * whose it is — and, when it cannot tell, that it shows nothing. */
+    property var profileInfo: ({ known: false, name: "" })
+
     /* The card is a door to the year behind the figure. main.qml owns where
      * the screens are, so the tab only says that it was pressed. */
     signal openStreak()
 
     function refresh() {
+        profileInfo = stats.profile();
         shimOn = shim.installed();
         shimBox.checked = shimOn ? 1 : 0;
         /* Only while the screen is up. This tab is constructed at startup like
@@ -281,6 +287,14 @@ Item {
                 elide: Text.ElideMiddle
                 text: "github.com/winst0niuss/pocketbook-statistics"
             }
+        }
+
+        /* Always on screen, one line: the name of the profile whose reading
+         * this app is showing. */
+        Note {
+            text: tab.profileInfo.known
+                  ? Tr.t("about.profile", { name: tab.profileInfo.name })
+                  : Tr.t("about.profileUnknown")
         }
 
         ActionButton {

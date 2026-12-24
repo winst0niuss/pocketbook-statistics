@@ -37,6 +37,24 @@ that card to see the whole year:
 Days before you installed the app are empty squares. There was nothing to
 measure them with yet.
 
+## Several users on one reader
+
+If your reader has profiles, each person has their own
+statistics. The app measures everyone, whoever is signed in, and every screen
+shows the figures of the profile that is signed in now: current book, today,
+all time, calendar, streak, and the totals you edit by hand. Switching profile
+and opening the app shows the other person's figures; nothing is mixed.
+
+- **ⓘ names the profile**, in the line "Profile: <name>". If it says the profile
+  was not detected, no statistics are shown until it is.
+- **The app has to be opened once in each profile.** The menu tile and the
+  switch below are stored per profile, so a profile you have never opened the
+  app in has neither.
+- **A reader without profiles** counts as one user; nothing changes for it.
+- **Hand-set totals belong to the profile** that entered them.
+- Time is credited from the reader's own saved positions, so the hours someone
+  else spends reading while you are signed out are worth nothing to you.
+
 ## Editing the totals
 
 <p align="center">
@@ -66,6 +84,11 @@ With it on, opening an EPUB, FB2 or PDF starts the tracking and then hands the
 book to your usual reader app. With it off, just open the app once after you
 switch the reader on.
 
+On a reader with profiles the switch is **per profile**: it is on for the first
+profile that opens the app, and each of the others turns it on for itself. Turn
+it on in every profile that reads: it is what starts the tracking again if it
+stopped. Turning it off in one profile leaves the others as they are.
+
 ## What is counted as reading
 
 - The app checks your reading position every 30 seconds and turns the changes
@@ -78,6 +101,7 @@ switch the reader on.
   back to a bookmark gives no time and no pages. What you read after the jump is
   counted normally.
 - A session never crosses midnight, so every day keeps its own time.
+- Each session is recorded for the profile whose reading it was, even if another profile is signed in when it is written down.
 - If the app was not running for a while, it restores that time from the
   reader's own timestamps. Such time is an estimate: it counts in the totals,
   but never in the averages.
@@ -117,7 +141,25 @@ missing from the app menu: the menu picks up the app again only after a restart.
 After that, updates come over Wi-Fi: ⓘ → *Check for update*.
 
 To uninstall: delete the `.app`, restore `view.json` from the backup next to it,
-and delete the `system/pocketbook-statistics/` folder.
+and delete the `system/pocketbook-statistics/` folder. With profiles, the
+`view.json` and `extensions.cfg` are per profile (`system/profiles/<name>/config/`),
+so restore or clean each one; the script `system/bin/pbstatistics-open.app` is
+shared and can be deleted once every profile is done.
+
+### Updating from a version without profiles
+
+The first start of this version converts the statistics you already have: each
+session goes to the profile that opened the book at the very second the session
+began, according to the reader's library; when none did, to the profile that read
+the book last (profile 1 on a reader with a single user). Each book goes to the
+profile that read it last. The totals you
+edited by hand go to the profile with most of the reading. A copy of the old file
+stays next to the new one as `system/pocketbook-statistics/statistics.db.pre-profiles`;
+delete it when you are satisfied.
+
+On a reader with several users this is partly a best guess: before profiles the
+app did not record whose reading it was, so a session the library cannot place
+goes to whoever opened the book last. Reading from now on is recorded exactly.
 
 ## Reporting a problem
 

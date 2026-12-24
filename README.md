@@ -48,6 +48,12 @@ The ⓘ screen starts with how many days in a row you have read. Tap that card t
 see the whole year as a grid of days, with your current and longest streak. Days
 before you installed the app stay empty: there was nothing to measure them with.
 
+## Several readers
+
+On a reader with profiles, each person has their own statistics: what you read
+while signed in as you never shows up in anybody else's streak or totals. The ⓘ
+screen says whose figures you are looking at.
+
 ## Editing the totals
 
 The app counts only what it has seen on this reader. To add reading done before
@@ -73,7 +79,7 @@ Details are in the [guide](instruction.md#what-is-counted-as-reading).
 2. Copy `PocketBookStatistics.app` to the `applications/` folder on the reader
    over USB.
 3. Eject the reader, open the app once, then reboot it so the icon appears in
-   the menu.
+   the menu. With several profiles, do this once in each of them.
 
 Updates come over Wi-Fi: ⓘ → *Check for update*. The firmware does not let apps
 start at boot, so keep **Start statistics when a book opens** on (ⓘ screen).

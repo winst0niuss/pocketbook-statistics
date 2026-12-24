@@ -43,6 +43,8 @@ var strings = {
 
     "about.section": "ACERCA DE",
     "about.streak": "¡Llevas {n} {days} seguidos leyendo!",
+    "about.profile": "Perfil: {name}",
+    "about.profileUnknown": "Perfil no detectado: no se muestran estadísticas.",
     "about.check": "Buscar actualización",
     "about.install": "Instalar {version}",
     "about.connecting": "Activando el Wi-Fi…",

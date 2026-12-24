@@ -1,5 +1,7 @@
 {
   "az": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -10,6 +12,8 @@
     "plural.totalHours"
   ],
   "bg": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -20,6 +24,8 @@
     "plural.totalHours"
   ],
   "cs": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -30,6 +36,8 @@
     "plural.totalHours"
   ],
   "da": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -40,11 +48,15 @@
     "plural.totalHours"
   ],
   "de": [
+    "about.profile",
+    "about.profileUnknown",
     "plural.booksFinished",
     "plural.minutesToday",
     "plural.totalHours"
   ],
   "el": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -62,6 +74,8 @@
     "plural.totalHours"
   ],
   "et": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -72,6 +86,8 @@
     "plural.totalHours"
   ],
   "fi": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -82,6 +98,8 @@
     "plural.totalHours"
   ],
   "fr": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "plural.booksFinished",
@@ -89,6 +107,8 @@
     "plural.totalHours"
   ],
   "hr": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -99,6 +119,8 @@
     "plural.totalHours"
   ],
   "hu": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -109,6 +131,8 @@
     "plural.totalHours"
   ],
   "it": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "plural.booksFinished",
@@ -116,6 +140,8 @@
     "plural.totalHours"
   ],
   "kk": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -126,6 +152,8 @@
     "plural.totalHours"
   ],
   "lt": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -136,6 +164,8 @@
     "plural.totalHours"
   ],
   "lv": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -146,6 +176,8 @@
     "plural.totalHours"
   ],
   "nb": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -156,6 +188,8 @@
     "plural.totalHours"
   ],
   "nl": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -166,6 +200,8 @@
     "plural.totalHours"
   ],
   "pl": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "plural.booksFinished",
@@ -173,6 +209,8 @@
     "plural.totalHours"
   ],
   "pt": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -183,6 +221,8 @@
     "plural.totalHours"
   ],
   "ro": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -192,7 +232,13 @@
     "plural.minutesToday",
     "plural.totalHours"
   ],
+  "ru": [
+    "about.profile",
+    "about.profileUnknown"
+  ],
   "sk": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -203,6 +249,8 @@
     "plural.totalHours"
   ],
   "sl": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -213,6 +261,8 @@
     "plural.totalHours"
   ],
   "sr": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -223,6 +273,8 @@
     "plural.totalHours"
   ],
   "sv": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -233,6 +285,8 @@
     "plural.totalHours"
   ],
   "tr": [
+    "about.profile",
+    "about.profileUnknown",
     "about.shim",
     "about.shimHint",
     "overview.currentBook",
@@ -243,6 +297,8 @@
     "plural.totalHours"
   ],
   "uk": [
+    "about.profile",
+    "about.profileUnknown",
     "plural.booksFinished",
     "plural.minutesToday",
     "plural.totalHours"

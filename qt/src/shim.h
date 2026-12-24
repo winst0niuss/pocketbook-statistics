@@ -31,5 +31,7 @@ public:
      * records that the decision has been made, so turning it off again holds. */
     void enableByDefault();
     Q_INVOKABLE bool install();
+    /* Takes our name out of this profile's entries and leaves the script: the
+     * script is shared by every profile, the entries are not. */
     Q_INVOKABLE bool remove();
 };

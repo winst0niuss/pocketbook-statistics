@@ -43,6 +43,7 @@ qt_add_library(pbstats STATIC
   ${ROOT}/qt/src/updater.cpp
   ${ROOT}/src/daemon.c
   ${ROOT}/src/log.c
+  ${ROOT}/src/profile.c
   ${ROOT}/src/stats_db.c
   ${ROOT}/src/tracker.c
   ${ROOT}/src/version.c

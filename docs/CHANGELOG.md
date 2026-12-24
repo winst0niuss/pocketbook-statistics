@@ -7,6 +7,57 @@ behind the rules the code keeps is in [DECISIONS.md](DECISIONS.md).
 
 ## Unreleased
 
+- **Several users on one reader: every profile has its own statistics.** A
+  PocketBook with profiles keeps all of them in one library database, and until
+  now the app mixed them: the book being measured was the newest open of
+  *anyone*, and every total was a sum over everybody. Now each session is
+  recorded for the profile whose reading it is, and each screen shows the
+  profile that is signed in. Why: on a shared reader one person's evening showed
+  up in another's streak, and the "books finished" count was everybody's.
+  - Sessions and the app's own book list carry `profile_id` in their key; every
+    query that looks up the previous session of a book, and every aggregate,
+    filters by it. The daemon records all profiles while it runs, whoever is
+    signed in.
+  - The signed-in profile is read from the hidden link
+    `system/profiles/.current` and matched to the firmware's `profiles` table.
+    If it cannot be told, the screens are empty rather than showing somebody
+    else's figures. A reader with profiles switched off has no link and counts as
+    one user (profile 1).
+  - **ⓘ shows the profile** ("Profile: <name>"), so it is visible whose figures
+    these are. The line is translated in English and Spanish; the other
+    catalogs fall back to English until somebody translates it.
+  - The hand-set totals (hours, books finished) are kept per profile.
+  - **The shim is switched on and off per profile**, and turning it off no
+    longer deletes the script that the other profiles' entries point at. Only
+    the first profile to open the app gets it switched on automatically; the
+    others turn it on in ⓘ.
+  - `app.log` gets one line when the detected profile changes, with the path
+    read and the profile it named.
+  - **An existing `statistics.db` is migrated on the first start**, nothing is
+    lost. Why: every installation has history, and a file without `profile_id`
+    would have broken every query. Each old session goes to the profile whose
+    open of that book in the reader's library is the second the session began
+    (so a book read before profiles existed, then by someone else, keeps its
+    first session with profile 1); a session no profile matches, and each book,
+    goes to the profile that opened the book most recently (profile 1 for a
+    single-user reader, a book the library no longer knows, or when no library
+    can be read); the hand-set totals go to the profile that holds most of the
+    migrated reading. It runs in one transaction, so a failure leaves the file
+    as it was and the next start tries again, and a copy of the old file is kept
+    next to it as `statistics.db.pre-profiles`. The daemon and the app can start
+    together: the second one waits and finds it done.
+  - **A firmware without profiles keeps working.** A library with no
+    `profileid` column (from before profiles) is read as a reader with one user,
+    profile 1, in the tracker and in the finished-books count. Before, it would
+    have stopped tracking.
+  - Tested: the C suite has new scenarios (two profiles reading the same book,
+    stale saves, the same second, every aggregate, link detection, migration of
+    a 2.1.1 file and of an older one, a migration that fails half way, three
+    processes starting at once, a library without profiles), and each profile
+    filter and each step of the migration was removed in turn to check that a
+    test fails; the Qt suites cover the bridge, the shim and the fixtures with a
+    profiles table.
+
 - **Diagnostics.** The daemon also moves its life marks when it wakes from a
   suspend, not only on the ten-minute heartbeat. Why: on a reader that sleeps
   between pages almost no run reached a heartbeat, so `previous run lived at
