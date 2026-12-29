@@ -7,6 +7,12 @@ behind the rules the code keeps is in [DECISIONS.md](DECISIONS.md).
 
 ## Unreleased
 
+- **A separate build for the PocketBook Verta** (PB635 and Verta Color, issue
+  #13): `PocketBookStatistics-Verta.zip`. Why: its firmware is hard-float and
+  cannot start the build for the other readers — the tile is there, a tap goes
+  back to the home screen. The code is the same; the update check picks the file
+  for the reader it runs on. Experimental until somebody has run it on a Verta.
+
 ## 2.2.0 — 2026-12-29
 
 **Each profile has its own statistics, and reading time is counted correctly**

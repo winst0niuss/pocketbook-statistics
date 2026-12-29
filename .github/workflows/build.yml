@@ -54,7 +54,7 @@ jobs:
           { echo '```'; gcovr --root . --filter 'qt/src/' --txt; echo '```'; } \
             >> "$GITHUB_STEP_SUMMARY"
 
-  # Cross-compile in the SDK image and publish PocketBookStatistics.zip.
+  # Cross-compile both builds and publish them as two zips.
   build:
     runs-on: ubuntu-latest
     # Nothing is published over a failing test. This job is the one that writes
@@ -167,15 +167,30 @@ jobs:
       - name: Build
         run: make qt
 
+      # The Verta's firmware is hard-float and cannot start the build above.
+      - name: Build for the Verta
+        run: make qt-verta
+
+      # Both zips hold a file of the same name, and a reader given the other
+      # one's build does not start the app again. So the loader each binary asks
+      # for, and the zip its updater will look for, are checked before packing.
       - name: Package
         run: |
-          cp build-qt/PocketBookStatistics.app .
-          zip -9 PocketBookStatistics.zip PocketBookStatistics.app
+          pack() { # <build dir> <zip> <loader>
+            app="$1/PocketBookStatistics.app"
+            file "$app" | grep -qF "interpreter $3," \
+              || { file "$app"; echo "$2: wrong ABI"; exit 1; }
+            strings "$app" | grep -qxF "$2" \
+              || { echo "$2: the updater asks for another file"; exit 1; }
+            zip -9 -j "$2" "$app"
+          }
+          pack build-qt PocketBookStatistics.zip /lib/ld-linux.so.3
+          pack build-verta PocketBookStatistics-Verta.zip /lib/ld-linux-armhf.so.3
 
       - uses: actions/upload-artifact@v4
         with:
           name: PocketBookStatistics
-          path: PocketBookStatistics.zip
+          path: PocketBookStatistics*.zip
 
       # The tag points at the head of the branch, while what was built is the
       # merge of that head into main — which is the version worth installing,
@@ -188,7 +203,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          gh release create "$TAG" PocketBookStatistics.zip \
+          gh release create "$TAG" PocketBookStatistics.zip PocketBookStatistics-Verta.zip \
             --prerelease \
             --target "$HEAD_SHA" \
             --title "$TAG (PR #$PR)" \
@@ -208,5 +223,5 @@ jobs:
             *-rc*|*-pr*) PRE=--prerelease ;;
             *)           PRE= ;;
           esac
-          gh release create "$GITHUB_REF_NAME" PocketBookStatistics.zip \
+          gh release create "$GITHUB_REF_NAME" PocketBookStatistics.zip PocketBookStatistics-Verta.zip \
             --generate-notes $PRE

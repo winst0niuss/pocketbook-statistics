@@ -35,7 +35,14 @@ constexpr const char *kApiListUrl =
  * marker, not a setting: nothing in the app creates it, so a reader that has
  * not been opted in by hand can never be offered a release candidate. */
 constexpr const char *kPrereleaseFlag = STATS_DIR "/prerelease";
+/* Each release carries two builds, and the wrong one would not start again.
+ * The compiler knows which of them this is: it defines __ARM_PCS_VFP for the
+ * hard-float ABI of the Verta's firmware and for no other reader. */
+#ifdef __ARM_PCS_VFP
+constexpr const char *kAssetName = "PocketBookStatistics-Verta.zip";
+#else
 constexpr const char *kAssetName = "PocketBookStatistics.zip";
+#endif
 constexpr const char *kUpdateDir = STATS_DIR "/update";
 /* Anything smaller than this is a proxy error page, not our binary. */
 constexpr qint64 kMinBinarySize = 300 * 1024;

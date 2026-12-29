@@ -122,6 +122,10 @@ online only when you press *Check for update*, and only to `api.github.com`.
   U629.6.11.2020 (Qt 6.10.3) — the reader this is developed on.
 - **PocketBook Verse Pro (PB634)**, firmware 634.10.3425 — working since 2.1.1.
 
+- **PocketBook Verta and Verta Color (PB635)** — experimental, a separate
+  download (`PocketBookStatistics-Verta.zip`). Nobody has confirmed it on a real
+  reader yet; see [issue #13](../../issues/13).
+
 Other Allwinner **B288/B300** readers with Qt 6.8 or newer firmware should work,
 but nobody has tried yet. The app uses the Qt already on the reader, so a
 firmware with an older Qt will not run it.
@@ -131,8 +135,10 @@ missing from the app menu: the menu picks up the app again only after a restart.
 
 ## Install, update, uninstall
 
-1. Download the `.zip` from the [latest release](../../releases/latest) and
-   unpack it.
+1. Download `PocketBookStatistics.zip` from the
+   [latest release](../../releases/latest) and unpack it. For a **PocketBook
+   Verta** take `PocketBookStatistics-Verta.zip` instead: the two do not run on
+   each other's readers.
 2. Copy `PocketBookStatistics.app` to the `applications/` folder on the reader
    over USB.
 3. Eject the reader, open the app once, then reboot it so the icon appears in
