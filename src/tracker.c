@@ -56,9 +56,13 @@ static const char *MIGRATE =
      * stretch from their own last-seen position, so 22 minutes of reading
      * landed as 44 and one evening reported 208 minutes for 92. The slack of
      * one second is the midnight split, whose first row ends at midnight - 1
-     * while holding the seconds up to midnight itself. */
-    "UPDATE sessions SET active_seconds = end_time - start_time"
-    " WHERE recovered = 0 AND active_seconds > end_time - start_time + 1;"
+     * while holding the seconds up to midnight itself. A row of an early
+     * version can end before it starts; it spans nothing, not a negative time. */
+    "UPDATE sessions SET active_seconds = MAX(0, end_time - start_time)"
+    " WHERE recovered = 0"
+    " AND active_seconds > MAX(0, end_time - start_time) + 1;"
+    /* What the clamp made of those rows before it knew that. */
+    "UPDATE sessions SET active_seconds = 0 WHERE active_seconds < 0;"
     /* Stamped once, on the first run: before this moment the firmware kept no
      * session history, so anything we reconstruct for earlier days is a guess
      * and must not be presented as measured reading. An upgrade from a version
@@ -162,8 +166,12 @@ static void backup_before_profiles(sqlite3 *src, const char *stats_path)
  * is, and with a single user (or no library to ask) it is profile 1 anyway.
  * temp.book_opens keeps every (book, profile, opentime): a session that began
  * at the second a profile opened the book is that profile's, whoever read the
- * book last. */
-static void load_book_owners(tracker *t)
+ * book last.
+ *
+ * -1 = the library is there but busy. That is not "nobody owns these books":
+ * the migration runs once, and guessing here would give every user's reading to
+ * profile 1 for good, so the caller gives up and the next start tries again. */
+static int load_book_owners(tracker *t)
 {
     sqlite3_exec(t->stats,
                  "CREATE TEMP TABLE IF NOT EXISTS book_owner ("
@@ -175,10 +183,12 @@ static void load_book_owners(tracker *t)
                  "DELETE FROM temp.book_opens;",
                  NULL, NULL, NULL);
     if (!t->explorer_path || !*t->explorer_path)
-        return;
+        return 0;
     sqlite3 *db = open_explorer(t->explorer_path);
     if (!db)
-        return;
+        return 0;
+    /* Longer than a poll would wait: this happens once. */
+    sqlite3_busy_timeout(db, 5000);
     sqlite3_stmt *sel = NULL, *ins = NULL, *ins_open = NULL;
     /* Oldest open first, so that the newest overwrites. A firmware without
      * profiles has no such column; there the prepare fails and everything
@@ -208,10 +218,13 @@ static void load_book_owners(tracker *t)
             }
         }
     }
+    /* The library's own last word, from the prepare or from the last step. */
+    const int rc = sqlite3_errcode(db);
     sqlite3_finalize(ins_open);
     sqlite3_finalize(ins);
     sqlite3_finalize(sel);
     sqlite3_close(db);
+    return rc == SQLITE_BUSY || rc == SQLITE_LOCKED ? -1 : 0;
 }
 
 /* The hand-set totals of a version without profiles are one pair of numbers;
@@ -283,11 +296,11 @@ static int migrate_profiles(tracker *t, const char *stats_path)
         return 0;
     }
 
-    load_book_owners(t);
-
-    int rc = 0;
+    int rc = load_book_owners(t);
+    if (rc != 0)
+        pb_log("migrate: the library is busy");
     int moved_sessions = 0, moved_books = 0;
-    if (redo_sessions) {
+    if (rc == 0 && redo_sessions) {
         /* Columns that older versions added later; absent in the oldest files. */
         sqlite3_exec(t->stats,
                      "ALTER TABLE sessions ADD COLUMN sleep_end INTEGER NOT NULL"
@@ -297,7 +310,7 @@ static int migrate_profiles(tracker *t, const char *stats_path)
                      " DEFAULT 0", NULL, NULL, NULL);
         rc |= exec1(t->stats, "ALTER TABLE sessions RENAME TO sessions_old");
     }
-    if (redo_books)
+    if (rc == 0 && redo_books)
         rc |= exec1(t->stats, "ALTER TABLE books RENAME TO books_old");
     if (rc == 0)
         rc = exec1(t->stats, SCHEMA);
@@ -352,10 +365,8 @@ static int migrate_profiles(tracker *t, const char *stats_path)
 }
 
 
-int tracker_init(tracker *t, const char *stats_path, const char *explorer_path)
+static int open_stats(tracker *t, const char *stats_path)
 {
-    memset(t, 0, sizeof(*t));
-    t->explorer_path = explorer_path;
     if (sqlite3_open(stats_path, &t->stats) != SQLITE_OK)
         return -1;
     sqlite3_busy_timeout(t->stats, 2000);
@@ -382,6 +393,18 @@ int tracker_init(tracker *t, const char *stats_path, const char *explorer_path)
     split_legacy_midnight(t);
     backfill_pages_read(t);
     return 0;
+}
+
+int tracker_init(tracker *t, const char *stats_path, const char *explorer_path)
+{
+    memset(t, 0, sizeof(*t));
+    t->explorer_path = explorer_path;
+    if (open_stats(t, stats_path) == 0)
+        return 0;
+    /* The callers walk away from a tracker that did not start, and catchUp()
+     * tries again every minute: a connection left open here would pile up. */
+    tracker_close(t);
+    return -1;
 }
 
 void tracker_close(tracker *t)
@@ -435,7 +458,8 @@ static sqlite3 *open_explorer(const char *path)
  * the column there is one profile, 1. */
 #define ONE_PROFILE " AND (?1 < 0 OR s.profileid = ?1)"
 #define ONE_PROFILE_NONE " AND (?1 < 0 OR ?1 = 1)"
-#define NEWEST " ORDER BY s.opentime DESC LIMIT 1"
+/* ?2 is one book, or below zero any. */
+#define NEWEST " AND (?2 < 0 OR s.bookid = ?2) ORDER BY s.opentime DESC LIMIT 1"
 
 /* The first statement the library's schema accepts: the firmware's own
  * profiles and its cover table first, then the oldest layouts, down to a
@@ -478,7 +502,8 @@ int tracker_read_state(const char *explorer_path, pb_state *out)
     return tracker_read_state_for(explorer_path, -1, out);
 }
 
-int tracker_read_state_for(const char *explorer_path, int profile, pb_state *out)
+static int read_state(const char *explorer_path, int profile, int64_t bookid,
+                      pb_state *out)
 {
     sqlite3 *db = open_explorer(explorer_path);
     if (!db)
@@ -487,6 +512,7 @@ int tracker_read_state_for(const char *explorer_path, int profile, pb_state *out
     int rc = 1;
     if (prepare_supported(db, STATE_SQL, &st) == 0) {
         sqlite3_bind_int(st, 1, profile);
+        sqlite3_bind_int64(st, 2, bookid);
         if (sqlite3_step(st) == SQLITE_ROW) {
             fill_state(st, out);
             rc = 0;
@@ -497,6 +523,11 @@ int tracker_read_state_for(const char *explorer_path, int profile, pb_state *out
     sqlite3_finalize(st);
     sqlite3_close(db);
     return rc;
+}
+
+int tracker_read_state_for(const char *explorer_path, int profile, pb_state *out)
+{
+    return read_state(explorer_path, profile, -1, out);
 }
 
 static int file_exists(const char *path)
@@ -949,6 +980,25 @@ static void backfill_pages_read(tracker *t)
                  NULL, NULL, NULL);
 }
 
+/* Is there a row for this very open already? Its first row always starts at
+ * the opentime, whatever a midnight has cut off it since. */
+static int session_known(tracker *t, const pb_state *s)
+{
+    sqlite3_stmt *st = NULL;
+    int known = 0;
+    if (sqlite3_prepare_v2(t->stats,
+                           "SELECT 1 FROM sessions WHERE profile_id=?1"
+                           " AND book_id=?2 AND start_time=?3",
+                           -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(st, 1, s->profileid);
+        sqlite3_bind_int64(st, 2, s->bookid);
+        sqlite3_bind_int64(st, 3, s->opentime);
+        known = sqlite3_step(st) == SQLITE_ROW;
+    }
+    sqlite3_finalize(st);
+    return known;
+}
+
 int tracker_recover(tracker *t)
 {
     sqlite3 *db = open_explorer(t->explorer_path);
@@ -979,8 +1029,13 @@ int tracker_recover(tracker *t)
         if (span > RECOVERED_CAP_SECONDS)
             span = RECOVERED_CAP_SECONDS;
         /* No pages either: a recovered row has no pages_start, and the pages
-         * it would claim were turned while nothing was measuring. */
-        insert_session_split(t, &s, s.opentime, span, 0, 0, 1);
+         * it would claim were turned while nothing was measuring.
+         *
+         * Asked before inserting rather than left to INSERT OR IGNORE: a
+         * session measured as one row has none starting at midnight, and the
+         * second half of the split would be added on top of it. */
+        if (!session_known(t, &s))
+            insert_session_split(t, &s, s.opentime, span, 0, 0, 1);
         upsert_book(t, &s);
         n++;
     }
@@ -1014,6 +1069,17 @@ static int64_t credit_window(tracker *t, const pb_state *s, int64_t row_start,
             before = active;
         const int pages_before =
             active > 0 ? (int)((int64_t)pages * before / active) : 0;
+        /* The seconds before midnight belong to the evening just gone, which is
+         * not always the day the row ends on: a book can stay open for days.
+         * Moving that older row's end would take the reading it already holds
+         * along to the later day, so the evening gets a row of its own. */
+        const int64_t evening = local_day_start(midnight - 1);
+        if (before > 0 && row_end < evening) {
+            pb_state day = *s;
+            day.position_ts = evening;
+            insert_session(t, &day, evening, 0, 0, 0, 0);
+            row_start = evening;
+        }
         if (before > 0)
             update_session(t, s->profileid, s->bookid, row_start, midnight - 1,
                            before, pages_before, s->cpage);
@@ -1123,15 +1189,21 @@ static int resume_session(tracker *t, const pb_state *s)
 static void close_previous_session(tracker *t, const pb_state *s)
 {
     sqlite3_stmt *st = NULL;
+    /* Nothing is owed up to a position an estimate already ends at: at daemon
+     * start tracker_recover() pays for a session nobody watched, up to that same
+     * position_ts, and crediting it here again counted the evening twice. */
     const char *sql =
         "SELECT start_time, end_time, pages_end FROM sessions"
         " WHERE profile_id=?3 AND book_id=?1 AND recovered=0 AND start_time<?2"
+        " AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.profile_id=?3"
+        "  AND r.book_id=?1 AND r.recovered=1 AND r.end_time>=?4)"
         " ORDER BY start_time DESC LIMIT 1";
     if (sqlite3_prepare_v2(t->stats, sql, -1, &st, NULL) != SQLITE_OK)
         return;
     sqlite3_bind_int64(st, 1, s->bookid);
     sqlite3_bind_int64(st, 2, s->opentime);
     sqlite3_bind_int(st, 3, s->profileid);
+    sqlite3_bind_int64(st, 4, s->position_ts);
 
     int64_t row_start = 0, row_end = 0;
     int pages_end = -1;
@@ -1169,15 +1241,8 @@ static void close_previous_session(tracker *t, const pb_state *s)
            (int)active, pages);
 }
 
-int tracker_observe(tracker *t, const pb_state *s)
+static int observe_book(tracker *t, const pb_state *s, int64_t sleep_total)
 {
-    /* Before the early return: the marks have to stay one poll apart, and a
-     * tick with no book open is still a poll. */
-    const int64_t sleep_total = note_sleep(t);
-
-    if (!s || s->bookid <= 0)
-        return 0;
-
     /* position_ts can predate opentime: the firmware stamps the open
      * immediately but only moves the position on a page turn, so a book
      * reopened where it was left carries the timestamp of the *previous*
@@ -1328,4 +1393,56 @@ int tracker_observe(tracker *t, const pb_state *s)
         return 2;
     }
     return 0;
+}
+
+/* Looks once more at the session measured before this one. The firmware saves
+ * a book's position as it is closed, and tracker_read_state() only ever sees
+ * the newest open: when another book — or another user's — is opened before the
+ * next look, that last save, up to 75 minutes of reading, went unread for good.
+ *
+ * Deliberately across all profiles, like tracker_read_state(): whoever read
+ * last is who is owed. A row that ends after the new open is not the session
+ * before it (its clock was wrong), so it does not count as the last one. */
+static void settle_previous(tracker *t, const pb_state *s, int64_t sleep_total)
+{
+    sqlite3_stmt *st = NULL;
+    int64_t bookid = -1;
+    int profile = -1;
+    if (sqlite3_prepare_v2(t->stats,
+                           "SELECT book_id, profile_id FROM sessions"
+                           " WHERE recovered=0 AND end_time<=?1"
+                           " ORDER BY end_time DESC LIMIT 1",
+                           -1, &st, NULL) != SQLITE_OK)
+        return;
+    sqlite3_bind_int64(st, 1, s->opentime);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        bookid = sqlite3_column_int64(st, 0);
+        profile = sqlite3_column_int(st, 1);
+    }
+    sqlite3_finalize(st);
+    /* The same book reopened is close_previous_session()'s case. */
+    if (bookid <= 0 || (bookid == s->bookid && profile == s->profileid))
+        return;
+
+    pb_state prev;
+    if (read_state(t->explorer_path, profile, bookid, &prev) == 0)
+        observe_book(t, &prev, sleep_total);
+}
+
+int tracker_observe(tracker *t, const pb_state *s)
+{
+    /* Before the early return: the marks have to stay one poll apart, and a
+     * tick with no book open is still a poll. */
+    const int64_t sleep_total = note_sleep(t);
+
+    if (!s || s->bookid <= 0)
+        return 0;
+
+    /* Only on a session no tracker has written yet: that is the switch, and it
+     * happens once, so an ordinary poll asks nothing extra. */
+    const int same = t->cur_book == s->bookid && t->cur_open == s->opentime &&
+                     t->cur_profile == s->profileid;
+    if (!same && !session_known(t, s))
+        settle_previous(t, s, sleep_total);
+    return observe_book(t, s, sleep_total);
 }

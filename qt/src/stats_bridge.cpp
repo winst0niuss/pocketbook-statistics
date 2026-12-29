@@ -276,6 +276,14 @@ QString resolveCoverUrl(sqlite3 *expdb, const QString &title)
     return QString();
 }
 
+/* A title and its author taken apart for comparison: lowercase words, and
+ * which of the title's words follow a break such as ":" or " - ". */
+struct BookName {
+    QStringList words;
+    QList<bool> afterBreak;
+    QStringList author;
+};
+
 struct FinishedBook {
     QDate day;
     QString title;
@@ -285,29 +293,58 @@ struct FinishedBook {
      * current font, and for some reflowable books a percentage (100) rather
      * than pages. Callers that add these up must drop the 100s. */
     int pages = 0;
-    QStringList words; /* normalized title, for the dedupe below */
+    BookName name; /* normalized, for the dedupe below */
     bool hasFile = false;
 };
 
-/* Title as lowercase words, punctuation dropped. */
-QStringList titleWords(const QString &title)
+BookName bookName(const QString &title, const QString &author)
 {
-    static const QRegularExpression sep(QStringLiteral("[^\\p{L}\\p{N}]+"));
-    return title.toLower().split(sep, Qt::SkipEmptyParts);
+    static const QRegularExpression word(QStringLiteral("[\\p{L}\\p{N}]+"));
+    static const QRegularExpression partBreak(
+        QStringLiteral("[:;.,/|(\\[_]|\\s[-–—]\\s"));
+    BookName name;
+    const QString lower = title.toLower();
+    qsizetype end = 0;
+    for (const auto &m : word.globalMatch(lower)) {
+        name.words.append(m.captured());
+        name.afterBreak.append(
+            lower.mid(end, m.capturedStart() - end).contains(partBreak));
+        end = m.capturedEnd();
+    }
+    for (const auto &m : word.globalMatch(author.toLower()))
+        name.author.append(m.captured());
+    return name;
 }
 
-/* Same book if one word list is a prefix of the other. Catches the variants
- * books_impl accumulates ("… : Roman", punctuation) without merging series
- * volumes or "Die Nacht" vs "Die Nachtigall". */
-bool sameBook(const QStringList &a, const QStringList &b)
+/* books_impl accumulates variants of one book: other punctuation, or a
+ * subtitle added ("… : Roman"). Equal words are the same book. A title that
+ * merely begins like another is not — "Dune Messiah" was once folded into
+ * "Dune" — unless what it adds stands behind a break, holds no volume number
+ * (up to three digits; four are a year) and the authors, where both are known,
+ * share a name. */
+bool sameBook(const BookName &a, const BookName &b)
 {
-    const int n = qMin(a.size(), b.size());
-    if (n == 0)
+    if (a.words.isEmpty() || b.words.isEmpty())
         return false;
-    for (int i = 0; i < n; i++)
-        if (a[i] != b[i])
+    if (a.words == b.words)
+        return true;
+    const BookName &longer = a.words.size() > b.words.size() ? a : b;
+    const BookName &shorter = a.words.size() > b.words.size() ? b : a;
+    const qsizetype n = shorter.words.size();
+    if (longer.words.size() == n || longer.words.first(n) != shorter.words
+        || !longer.afterBreak[n])
+        return false;
+    for (const QString &added : longer.words.sliced(n)) {
+        if (added.front().isDigit() && added.size() < 4)
             return false;
-    return true;
+    }
+    if (a.author.isEmpty() || b.author.isEmpty())
+        return true;
+    for (const QString &part : a.author) {
+        if (b.author.contains(part))
+            return true;
+    }
+    return false;
 }
 
 /* Finished books straight from the firmware DB: completed_ts is set by the
@@ -354,11 +391,11 @@ QList<FinishedBook> finishedBooks(bool withCovers, int profile)
             const QString author = QString::fromUtf8(
                 reinterpret_cast<const char *>(sqlite3_column_text(st, 3)));
             const int pages = sqlite3_column_int(st, 4);
-            const QStringList words = titleWords(title);
+            const BookName name = bookName(title, author);
 
             int at = -1;
             for (int i = 0; i < out.size() && at < 0; i++)
-                if (sameBook(out[i].words, words))
+                if (sameBook(out[i].name, name))
                     at = i;
             if (at < 0) {
                 FinishedBook fb;
@@ -366,14 +403,14 @@ QList<FinishedBook> finishedBooks(bool withCovers, int profile)
                 fb.title = title;
                 fb.author = author;
                 fb.pages = pages;
-                fb.words = words;
+                fb.name = name;
                 fb.hasFile = hasFile;
                 out.append(fb);
             } else if (hasFile && !out[at].hasFile) {
                 /* the variant that still has a file wins: the cover lookup
                  * matches on the exact title */
                 out[at].title = title;
-                out[at].words = words;
+                out[at].name = name;
                 out[at].hasFile = true;
                 if (!author.isEmpty())
                     out[at].author = author;
@@ -578,8 +615,9 @@ QVariantMap StatsBridge::month(int year, int mon)
         bool merged = false;
         for (QVariant &entry : perDay[d]) {
             QVariantMap b = entry.toMap();
-            if (!sameBook(titleWords(b.value(QStringLiteral("title")).toString()),
-                          fb.words))
+            if (!sameBook(bookName(b.value(QStringLiteral("title")).toString(),
+                                   b.value(QStringLiteral("author")).toString()),
+                          fb.name))
                 continue;
             b[QStringLiteral("finished")] = true;
             entry = b;

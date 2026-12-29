@@ -73,6 +73,7 @@ private slots:
     void survivesAViewJsonItCannotUse_data();
     void survivesAViewJsonItCannotUse();
     void writesTheIconsOnceAndLeavesThemAlone();
+    void aFullDiskLeavesTheLauncherAlone();
 
 private:
     Device *device_ = nullptr;
@@ -224,6 +225,26 @@ void TestInstaller::writesTheIconsOnceAndLeavesThemAlone()
     QCOMPARE(device_->read(icon), written);
     QCOMPARE(QFileInfo(device_->at(icon)).lastModified().toSecsSinceEpoch(),
              old.toSecsSinceEpoch());
+}
+
+/* view.json is the firmware's whole home screen, not only our tile: a copy cut
+ * short by a full disk must not take its place. */
+void TestInstaller::aFullDiskLeavesTheLauncherAlone()
+{
+    device_->write(kViewJson, firmwareViewJson());
+    withFilesCappedAt(100, [] { ensureRegistered(); });
+    QCOMPARE(device_->read(kViewJson), firmwareViewJson());
+
+    /* Past Qt's 16 KB write buffer a short write is reported another way. */
+    QJsonObject big = QJsonDocument::fromJson(firmwareViewJson()).object();
+    big[QStringLiteral("padding")] = QString(30000, QLatin1Char('x'));
+    const QByteArray large = QJsonDocument(big).toJson();
+    device_->write(kViewJson, large);
+    withFilesCappedAt(20000, [] { ensureRegistered(); });
+    QCOMPARE(device_->read(kViewJson), large);
+
+    ensureRegistered();
+    QVERIFY(readJson(*device_).value(QStringLiteral("applications")).toObject().contains(kAppId));
 }
 
 QTEST_GUILESS_MAIN(TestInstaller)

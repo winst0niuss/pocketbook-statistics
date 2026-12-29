@@ -1,5 +1,8 @@
 #include "fixtures.h"
 
+#include <csignal>
+#include <sys/resource.h>
+
 #include <QBuffer>
 #include <QDateTime>
 #include <QFile>
@@ -373,4 +376,18 @@ void setMeta(const QString &statsPath, const QString &key, qint64 value)
 {
     exec(statsPath, "INSERT OR REPLACE INTO meta (key,value) VALUES ("
          + quoted(key) + "," + QByteArray::number(value) + ");");
+}
+
+void withFilesCappedAt(qint64 bytes, const std::function<void()> &body)
+{
+    /* Without this the first write past the limit kills the process. */
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    rlimit old{};
+    getrlimit(RLIMIT_FSIZE, &old);
+    rlimit capped = old;
+    capped.rlim_cur = rlim_t(bytes);
+    setrlimit(RLIMIT_FSIZE, &capped);
+    body();
+    setrlimit(RLIMIT_FSIZE, &old);
+    std::signal(SIGXFSZ, handler);
 }

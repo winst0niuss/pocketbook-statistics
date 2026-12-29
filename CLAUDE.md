@@ -89,6 +89,7 @@ firmware library explorer-3.db (read-only)
 - InkView functions are looked up with `resolve<Fn>()` and must tolerate being absent. A linked symbol missing from the firmware kills the process silently.
 - InkView is not thread-safe. Update steps block the GUI thread and call `publish()` first so the screen repaints.
 - A live pid is not proof of our daemon: `daemon_alive()` and the shim script both check `/proc/<pid>/cmdline`. Keep the two in step.
+- Files the firmware reads (`open-book.sh`, `extensions.cfg`, `view.json`) are written with `QSaveFile`, never truncated in place: a full disk would leave half of one.
 - In `open-book.sh` every step before the final `exec` must be allowed to fail, or books stop opening.
 - Installed copies of the script and the `extensions.cfg` entries change only through `Shim::refresh()`. Check that a shim fix actually reaches a reader that already has it.
 - `extensions.cfg` is per profile, the script is shared: `Shim::remove()` must leave the script in place.

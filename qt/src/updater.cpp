@@ -55,7 +55,11 @@ bool looksLikeElf(const QString &path)
 
 /* The handover: the running binary cannot overwrite itself, so a small shell
  * script waits for us to exit, stops the daemon (it runs from the same file),
- * swaps in the new binary and starts it again. */
+ * swaps in the new binary and starts it again.
+ *
+ * The pidfile outlives a reboot and its number may be the firmware's by now,
+ * so the script asks what the process is before stopping it, by the same test
+ * as daemon_alive() and open-book.sh. */
 QString handoverScript(const QString &app, const QString &staged)
 {
     return QStringLiteral(
@@ -69,14 +73,19 @@ QString handoverScript(const QString &app, const QString &staged)
         "    sleep 1\n"
         "done\n"
         "DPID=$(cat '%4' 2>/dev/null)\n"
-        "[ -n \"$DPID\" ] && kill \"$DPID\" 2>/dev/null\n"
+        "DCMD=''\n"
+        "[ -n \"$DPID\" ] && DCMD=$(tr -d '\\000' < \"%5/$DPID/cmdline\" 2>/dev/null)\n"
+        "case \"$DCMD\" in\n"
+        "    *%6*%7*) kill \"$DPID\" 2>/dev/null ;;\n"
+        "esac\n"
         "sleep 1\n"
         "mv -f \"$NEW\" \"$APP\" || exit 1\n"
         "sync\n"
         "\"$APP\" &\n")
         .arg(app, staged)
         .arg(QCoreApplication::applicationPid())
-        .arg(devicePath(PIDFILE));
+        .arg(devicePath(PIDFILE), QString::fromLocal8Bit(proc_dir_path()),
+             QStringLiteral(DAEMON_BINARY), QStringLiteral(DAEMON_FLAG));
 }
 
 } // namespace

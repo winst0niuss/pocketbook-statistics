@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -15,6 +16,10 @@
 #include "inkview_bridge.h"
 #include "inkview_stub.h"
 #include "updater.h"
+
+extern "C" {
+#include "daemon.h"
+}
 
 namespace {
 
@@ -92,6 +97,7 @@ private slots:
     void prereleaseChannelKeepsTheHighestTagNotTheFirst();
     void theCheckGivesUpQuicklyAndTheDownloadDoesNot();
     void installStagesBesideTheBinaryAndWritesTheHandover();
+    void theHandoverStopsOnlyOurDaemon();
     void installRefusesAShortDownload();
     void installRefusesAZipWithoutABinary_data();
     void installRefusesAZipWithoutABinary();
@@ -259,6 +265,42 @@ void TestUpdater::installStagesBesideTheBinaryAndWritesTheHandover()
 
     /* The zip itself is not left behind on a device with 4 MB free. */
     QVERIFY(!QFile::exists(device_->at(kUpdateDir + QStringLiteral("/PocketBookStatistics.zip"))));
+}
+
+/* The pidfile outlives a reboot, and its number is then some process of the
+ * firmware's: the script has to look at what it is about to stop. */
+void TestUpdater::theHandoverStopsOnlyOurDaemon()
+{
+    const QByteArray zip = releaseZip(device_->at(QStringLiteral("/release.zip")));
+    answer(release(QStringLiteral("v99.0.0"), true, zip.size()));
+    qputenv("POCKETBOOK_STATISTICS_PROC", device_->at(QStringLiteral("/proc")).toUtf8());
+    updater_->check();
+    answer(zip);
+    updater_->install();
+    qunsetenv("POCKETBOOK_STATISTICS_PROC");
+    /* It waits for this process to exit, which a test cannot do. */
+    QByteArray script = device_->read(kUpdateDir + QStringLiteral("/apply.sh"));
+    script.replace("kill -0 " + QByteArray::number(QCoreApplication::applicationPid()),
+                   "kill -0 2147483640");
+    device_->write(QStringLiteral("/apply.sh"), script);
+
+    const auto survives = [this](const QByteArray &cmdline) {
+        QProcess other;
+        other.start(QStringLiteral("sleep"), {QStringLiteral("60")});
+        if (!other.waitForStarted())
+            return false;
+        const QString pid = QString::number(other.processId());
+        device_->write(QString::fromLatin1(PIDFILE), pid.toLatin1() + '\n');
+        device_->write(QStringLiteral("/proc/%1/cmdline").arg(pid), cmdline);
+        QProcess::execute(QStringLiteral("sh"), {device_->at(QStringLiteral("/apply.sh"))});
+        const bool alive = !other.waitForFinished(500);
+        other.kill();
+        other.waitForFinished();
+        return alive;
+    };
+    QVERIFY(survives(QByteArrayLiteral("/ebrmain/bin/eink-reader.app\0/mnt/ext1/b.epub\0")));
+    QVERIFY(!survives(QByteArrayLiteral(
+        "/mnt/ext1/applications/PocketBookStatistics.app\0--daemon\0")));
 }
 
 /* Anything short of the size GitHub declared is a proxy error page or a

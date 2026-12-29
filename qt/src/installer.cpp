@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 
 #include "device_paths.h"
 #include "inkview_bridge.h"
@@ -167,10 +168,15 @@ void patchViewJson()
     view[QStringLiteral("groups")] = groups;
     root[QStringLiteral("view")] = view;
 
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    // Written beside the file and renamed over it: this is the firmware's whole
+    // home screen, and a full disk must not leave half of it behind.
+    QSaveFile out(viewJsonPath);
+    if (!out.open(QIODevice::WriteOnly))
         return;
-    f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    f.close();
+    const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    // commit() alone does not notice a short write past Qt's 16 KB buffer.
+    if (out.write(json) == json.size() && out.flush())
+        out.commit();
 }
 
 } // namespace
