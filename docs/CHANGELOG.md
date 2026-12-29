@@ -7,6 +7,11 @@ behind the rules the code keeps is in [DECISIONS.md](DECISIONS.md).
 
 ## Unreleased
 
+## 2.2.0 — 2026-12-29
+
+**Each profile has its own statistics, and reading time is counted correctly**
+(PR #12, PR #14).
+
 - **Several users on one reader: every profile has its own statistics.** A
   PocketBook with profiles keeps all of them in one library database, and until
   now the app mixed them: the book being measured was the newest open of
