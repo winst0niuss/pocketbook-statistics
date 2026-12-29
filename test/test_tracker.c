@@ -131,6 +131,46 @@ static long today_midnight(void)
     return (long)mktime(&lt);
 }
 
+/* Runs this program again as `mode`, see child_main(). A plain fork() is not
+ * enough on macOS: the system SQLite logs through os_log, which crashes in a
+ * child that never called exec, about once in six runs of this suite. */
+static const char *self_path;
+
+static pid_t start_child(const char *mode, const char *arg)
+{
+    fflush(NULL);
+    const pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        execl(self_path, self_path, mode, arg, (char *)NULL);
+        _exit(127);
+    }
+    return pid;
+}
+
+static int child_main(const char *mode, const char *arg)
+{
+    if (strcmp(mode, "--daemon") == 0)
+        return run_daemon();
+    tracker t;
+    if (tracker_init(&t, arg, "") != 0)
+        return 1;
+    tracker_close(&t);
+    return 0;
+}
+
+/* For a query that may have nothing to answer yet. */
+static long q1_or(sqlite3 *db, const char *sql, long missing)
+{
+    sqlite3_stmt *st = NULL;
+    long v = missing;
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW)
+        v = (long)sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    return v;
+}
+
 static long q1(sqlite3 *db, const char *sql)
 {
     sqlite3_stmt *st;
@@ -1711,15 +1751,7 @@ static void test_migrate_profiles_two_processes(void)
 
     pid_t kids[3];
     for (int i = 0; i < 3; i++) {
-        kids[i] = fork();
-        assert(kids[i] >= 0);
-        if (kids[i] == 0) {
-            tracker t;
-            int rc = tracker_init(&t, db_path, "");
-            if (rc == 0)
-                tracker_close(&t);
-            _exit(rc == 0 ? 0 : 1);
-        }
+        kids[i] = start_child("--init", db_path);
     }
     for (int i = 0; i < 3; i++) {
         int status = 0;
@@ -1774,8 +1806,356 @@ static void test_firmware_without_profiles(void)
     unlink(db_path);
 }
 
-int main(void)
+static long seconds_on(sqlite3 *db, int days_ago)
 {
+    char sql[256];
+    snprintf(sql, sizeof(sql),
+             "SELECT IFNULL(SUM(active_seconds),0) FROM sessions"
+             " WHERE date(end_time,'unixepoch','localtime')"
+             " = date('now','localtime','-%d days')", days_ago);
+    return q1(db, sql);
+}
+
+/* Local midnight that many days ago. mktime() does the arithmetic, so a clock
+ * change in between does not move it. */
+static long midnight_ago(int days)
+{
+    time_t now = time(NULL);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    lt.tm_mday -= days;
+    lt.tm_hour = lt.tm_min = lt.tm_sec = 0;
+    lt.tm_isdst = -1;
+    return (long)mktime(&lt);
+}
+
+/* One look at the library through a fresh tracker, as catchUp() does it. */
+static void look(const char *db_path)
+{
+    tracker t;
+    pb_state s;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    set_since(t.stats, "0");
+    assert(tracker_read_state(EXP_DB, &s) == 0);
+    tracker_observe(&t, &s);
+    tracker_close(&t);
+}
+
+/* A book left open for days: the evening that crosses midnight must not carry
+ * the evenings before it along. */
+static void test_open_for_days(sqlite3 *exp)
+{
+    const char *db_path = "/tmp/bs_test_days.db";
+    unlink(db_path);
+    set_other_open(exp, 0);
+    const long d3 = midnight_ago(3), d1 = midnight_ago(1);
+    const long open = d3 + 20 * 3600;
+
+    set_state(exp, open, open, 10);
+    look(db_path);
+    set_state(exp, open, open + 3600, 40);
+    look(db_path);
+    /* Two days later, 23:50 to 00:10: four pages buy twenty minutes. */
+    set_state(exp, open, d1 + 600, 44);
+    look(db_path);
+
+    sqlite3 *db;
+    assert(sqlite3_open(db_path, &db) == SQLITE_OK);
+    assert(seconds_on(db, 3) == 3600);
+    assert(seconds_on(db, 2) == 600);
+    assert(seconds_on(db, 1) == 600);
+    assert(q1(db, "SELECT SUM(pages_read) FROM sessions") == 34);
+    /* Seen again, it is worth nothing more; read on, it continues today's row. */
+    sqlite3_close(db);
+    look(db_path);
+    set_state(exp, open, d1 + 900, 45);
+    look(db_path);
+    assert(sqlite3_open(db_path, &db) == SQLITE_OK);
+    assert(seconds_on(db, 3) == 3600);
+    assert(seconds_on(db, 2) == 600);
+    assert(seconds_on(db, 1) == 900);
+    sqlite3_close(db);
+    unlink(db_path);
+}
+
+/* A session first seen after midnight is one row starting the evening before.
+ * Recovery must not add the part after midnight a second time. */
+static void test_recover_leaves_measured_alone(sqlite3 *exp)
+{
+    const char *db_path = "/tmp/bs_test_rec_twice.db";
+    unlink(db_path);
+    set_other_open(exp, 0);
+    const long m = midnight_ago(1);
+    set_state(exp, m - 600, m - 600, 10);
+    look(db_path);
+    set_state(exp, m - 300, m + 2400, 13); /* three pages: 900 s, all after midnight */
+    look(db_path);
+
+    set_other_open(exp, m + 7200);
+    tracker t;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions") == 900);
+    tracker_recover(&t);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions") == 900);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE recovered=1") == 0);
+    tracker_close(&t);
+    set_other_open(exp, 0);
+    unlink(db_path);
+}
+
+/* The firmware saves a book's position as it is closed. If another book is open
+ * by the next look, that save is still owed to the first one. `fresh` is
+ * catchUp(), which remembers nothing; otherwise it is the daemon. */
+static void test_switch_books(sqlite3 *exp, int fresh)
+{
+    const char *db_path = "/tmp/bs_test_switch.db";
+    unlink(db_path);
+    set_other_open(exp, 0);
+    const long t0 = midnight_ago(1) + 12 * 3600;
+    tracker t;
+    pb_state s;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    set_state(exp, t0, t0, 10);
+    assert(tracker_read_state(EXP_DB, &s) == 0);
+    assert(tracker_observe(&t, &s) == 1);
+
+    set_state(exp, t0, t0 + 2400, 40);
+    set_other_open(exp, t0 + 2410);
+    if (fresh) {
+        tracker_close(&t);
+        assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    }
+    assert(tracker_read_state(EXP_DB, &s) == 0);
+    assert(s.bookid == 8);
+    assert(tracker_observe(&t, &s) == 1);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE book_id=7") == 2400);
+    assert(q1(t.stats, "SELECT SUM(pages_read) FROM sessions WHERE book_id=7") == 30);
+    assert(q1(t.stats, "SELECT COUNT(*) FROM sessions WHERE book_id=8") == 1);
+
+    /* Once: neither the next poll nor a second tracker pays it again. */
+    tracker_observe(&t, &s);
+    tracker_close(&t);
+    look(db_path);
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE book_id=7") == 2400);
+
+    /* And the book switched to is measured as ever. */
+    ex(exp, "UPDATE books_settings SET position_ts=position_ts+600, cpage=6 WHERE bookid=8");
+    assert(tracker_read_state(EXP_DB, &s) == 0);
+    assert(tracker_observe(&t, &s) == 2);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE book_id=8") == 601);
+    tracker_close(&t);
+    set_other_open(exp, 0);
+    unlink(db_path);
+}
+
+/* Read with nothing running, then left for another book: at its start the daemon
+ * estimates that session, capped, and looking back at it afterwards must not add
+ * the part the cap cut off. */
+static void test_switch_after_recovery(sqlite3 *exp)
+{
+    const char *db_path = "/tmp/bs_test_switch_rec.db";
+    unlink(db_path);
+    set_other_open(exp, 0);
+    const long m = midnight_ago(1);
+    set_state(exp, m - 40000, m - 40000, 10);
+    look(db_path);
+    /* 22:00 to 00:30, a hundred pages. */
+    set_state(exp, m - 7200, m + 1800, 110);
+    set_other_open(exp, m + 1900);
+
+    tracker t;
+    pb_state s;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    tracker_recover(&t);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE book_id=7")
+           == RECOVERED_CAP_SECONDS);
+    assert(tracker_read_state(EXP_DB, &s) == 0);
+    tracker_observe(&t, &s);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE book_id=7")
+           == RECOVERED_CAP_SECONDS);
+    tracker_close(&t);
+    set_other_open(exp, 0);
+    unlink(db_path);
+}
+
+/* The same between two users: the save belongs to the profile that left. */
+static void test_switch_profiles(void)
+{
+    const char *exp_path = "/tmp/bs_test_switch_prof_explorer.db";
+    const char *db_path = "/tmp/bs_test_switch_prof.db";
+    unlink(db_path);
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    const long t0 = midnight_ago(1) + 12 * 3600;
+    char sql[512];
+    ex(exp, "DELETE FROM books_settings;");
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO books_settings VALUES (7,1,'p',%ld,10,300,%ld,0);", t0, t0);
+    ex(exp, sql);
+    tracker t;
+    pb_state s;
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    assert(tracker_read_state(exp_path, &s) == 0);
+    assert(tracker_observe(&t, &s) == 1);
+
+    /* Profile 1 reads on for 20 minutes; then profile 2 opens the same book. */
+    snprintf(sql, sizeof(sql),
+             "UPDATE books_settings SET position_ts=%ld, cpage=20;"
+             "INSERT INTO books_settings VALUES (7,2,'p',%ld,100,300,%ld,0);",
+             t0 + 1200, t0 + 1300, t0 + 1300);
+    ex(exp, sql);
+    assert(tracker_read_state(exp_path, &s) == 0);
+    assert(s.profileid == 2);
+    assert(tracker_observe(&t, &s) == 1);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE profile_id=1") == 1200);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions WHERE profile_id=2") == 0);
+    tracker_close(&t);
+    sqlite3_close(exp);
+    unlink(exp_path);
+    unlink(db_path);
+}
+
+/* Early versions wrote rows that end before they start. Holding a row to the
+ * wall clock it spans must not make its time negative. */
+static void test_rows_that_end_early(void)
+{
+    const char *db_path = "/tmp/bs_test_negative.db";
+    unlink(db_path);
+    tracker t;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    ex(t.stats, "INSERT INTO sessions (profile_id,book_id,start_time,end_time,active_seconds)"
+                " VALUES (1,7,90000,10000,0),"     /* as they were written */
+                "        (1,7,95000,10000,-85000),"/* as the clamp left them */
+                "        (1,7,1000,2000,5000),"    /* billed twice: still clamped */
+                "        (1,7,3000,3599,600)");    /* the second a midnight split keeps */
+    tracker_close(&t);
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE start_time=90000") == 0);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE start_time=95000") == 0);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE start_time=1000") == 1000);
+    assert(q1(t.stats, "SELECT active_seconds FROM sessions WHERE start_time=3000") == 600);
+    tracker_close(&t);
+    unlink(db_path);
+}
+
+/* A library that is busy during the one-time migration must not be read as a
+ * library that knows no owners: every session would go to profile 1 for good. */
+static void test_migrate_profiles_library_busy(void)
+{
+    const char *exp_path = "/tmp/bs_test_mig_busy_explorer.db";
+    const char *db_path = "/tmp/bs_test_mig_busy.db";
+    char bak[256];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+    unlink(bak);
+    sqlite3 *exp = make_two_profile_explorer(exp_path);
+    ex(exp, "DELETE FROM books_settings;"
+            "INSERT INTO books_settings VALUES (7,2,'p',2000,5,300,1000,0);");
+    make_old_stats(db_path, 1);
+    ex_path(db_path, "INSERT INTO sessions VALUES (7,1000,2000,600,1,5,0,0,4)");
+
+    ex(exp, "BEGIN EXCLUSIVE");
+    tracker t;
+    assert(tracker_init(&t, db_path, exp_path) != 0);
+    ex(exp, "COMMIT");
+    assert(tracker_init(&t, db_path, exp_path) == 0);
+    assert(q1(t.stats, "SELECT profile_id FROM sessions WHERE book_id=7") == 2);
+    tracker_close(&t);
+    sqlite3_close(exp);
+    unlink(exp_path);
+    unlink(db_path);
+    unlink(bak);
+}
+
+static int open_descriptors(void)
+{
+    int n = 0;
+    for (int fd = 0; fd < 256; fd++)
+        n += lseek(fd, 0, SEEK_CUR) != -1;
+    return n;
+}
+
+/* catchUp() runs once a minute and walks away from a tracker that failed to
+ * start, so the failure has to close what it opened. */
+static void test_failed_init_closes(void)
+{
+    const char *db_path = "/tmp/bs_test_leak.db";
+    make_old_stats(db_path, 1);
+    ex_path(db_path, "CREATE TABLE sessions_old (x INTEGER)");
+    const int before = open_descriptors();
+    for (int i = 0; i < 3; i++) {
+        tracker t;
+        assert(tracker_init(&t, db_path, "") != 0);
+        assert(t.stats == NULL);
+    }
+    assert(open_descriptors() == before);
+    char bak[256];
+    snprintf(bak, sizeof(bak), "%s.pre-profiles", db_path);
+    unlink(db_path);
+    unlink(bak);
+}
+
+/* A daemon that stops removes its own pidfile, not one a second daemon has
+ * written since: without it, a third would be started beside the second. */
+static void test_daemon_leaves_a_foreign_pidfile(void)
+{
+    setenv("POCKETBOOK_STATISTICS_PIDFILE", TEST_PIDFILE, 1);
+    setenv("POCKETBOOK_STATISTICS_DB", "/tmp/bs_test_pid.db", 1);
+    setenv("POCKETBOOK_STATISTICS_EXPLORER_DB", EXP_DB, 1);
+    for (int foreign = 0; foreign < 2; foreign++) {
+        unlink(TEST_PIDFILE);
+        const pid_t child = start_child("--daemon", "");
+        /* Past daemon_note_start() the signal handlers are in place. */
+        int up = 0;
+        for (int i = 0; i < 200 && !up; i++) {
+            usleep(50 * 1000);
+            sqlite3 *db = NULL;
+            if (sqlite3_open_v2("/tmp/bs_test_pid.db", &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK)
+                up = q1_or(db, "SELECT value FROM meta WHERE key='" META_DAEMON_STARTED "'", 0) > 0;
+            sqlite3_close(db);
+        }
+        assert(up);
+        if (foreign)
+            write_pidfile_text("4242\n");
+        kill(child, SIGTERM);
+        int status = 0;
+        assert(waitpid(child, &status, 0) == child);
+        assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        assert((access(TEST_PIDFILE, F_OK) == 0) == foreign);
+        unlink("/tmp/bs_test_pid.db");
+    }
+    unlink(TEST_PIDFILE);
+    unsetenv("POCKETBOOK_STATISTICS_PIDFILE");
+    unsetenv("POCKETBOOK_STATISTICS_DB");
+    unsetenv("POCKETBOOK_STATISTICS_EXPLORER_DB");
+}
+
+/* A session dated ahead of today — the clock was wrong once — is not a gap. */
+static void test_streak_ignores_the_future(void)
+{
+    const char *db_path = "/tmp/bs_test_future.db";
+    unlink(db_path);
+    tracker t;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    set_since(t.stats, "0");
+    char sql[256];
+    for (int ago = -30; ago <= 2; ago += ago < 0 ? 30 : 1) {
+        const long day = midnight_ago(ago);
+        snprintf(sql, sizeof(sql),
+                 "INSERT INTO sessions (profile_id,book_id,start_time,end_time,active_seconds)"
+                 " VALUES (1,7,%ld,%ld,600)", day, day + 600);
+        ex(t.stats, sql);
+    }
+    assert(stats_streak_days(t.stats, 1) == 3);
+    tracker_close(&t);
+    unlink(db_path);
+}
+
+int main(int argc, char **argv)
+{
+    self_path = argv[0];
+    if (argc == 3)
+        return child_main(argv[1], argv[2]);
+
     /* Fixed zone: the day-boundary logic is local-time based. */
     setenv("TZ", "Europe/Berlin", 1);
     tzset();
@@ -2240,6 +2620,13 @@ int main(void)
     test_reopen_after_poweroff(exp);
     test_reopen_while_repaginating(exp);
     test_reopen_across_midnight(exp);
+    test_open_for_days(exp);
+    test_recover_leaves_measured_alone(exp);
+    test_switch_books(exp, 0);
+    test_switch_books(exp, 1);
+    test_switch_after_recovery(exp);
+    test_switch_profiles();
+    test_rows_that_end_early();
     test_year_days();
     test_stats_book();
     test_legacy_schema();
@@ -2253,6 +2640,8 @@ int main(void)
     test_migrate_profiles_keeps_first_backup();
     test_migrate_profiles_rolls_back();
     test_migrate_profiles_two_processes();
+    test_migrate_profiles_library_busy();
+    test_failed_init_closes();
     test_firmware_without_profiles();
     test_profile_keys();
     test_profile_active();
@@ -2260,7 +2649,9 @@ int main(void)
     test_paths();
     test_daemon_alive();
     test_daemon_marks();
+    test_daemon_leaves_a_foreign_pidfile();
     test_streak();
+    test_streak_ignores_the_future();
     test_manual_totals();
     test_version_compare();
 

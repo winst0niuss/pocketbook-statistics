@@ -61,6 +61,8 @@ int stats_streak_days(sqlite3 *db, int profile)
     int64_t expected = today;
     while (sqlite3_step(st) == SQLITE_ROW) {
         const int64_t day = sqlite3_column_int64(st, 0);
+        if (day > today)
+            continue; /* written while the clock was ahead: not a gap */
         if (streak == 0 && day == today - 1)
             expected = day; /* nothing read yet today, so the run ends there */
         if (day != expected)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QByteArray>
 #include <QList>
 #include <QPair>
@@ -89,6 +91,10 @@ struct BookRow {
     QString folder;            /* empty = no files row at all */
     QString filename;
 };
+
+/* Runs `body` on a disk with no room: every write past `bytes` fails, the way a
+ * full user partition cuts a file short. */
+void withFilesCappedAt(qint64 bytes, const std::function<void()> &body);
 
 void insertBook(const QString &explorerPath, const BookRow &book);
 /* Only the books_settings row, for a book another profile already inserted. */

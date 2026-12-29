@@ -171,6 +171,24 @@ device on rc9 in front of rc9.
 A tag that disagrees with `VERSION` makes every installed build offer an update
 to the version it already runs — CI fails the tag build for exactly that reason.
 
+## Files the firmware reads
+
+`open-book.sh`, `extensions.cfg` and `view.json` are written with `QSaveFile`: a
+temporary file beside the target, renamed over it. Truncating in place left a
+partial file when the disk was full, and a script without its last line is a
+book that does not open. The tests simulate the full disk with `RLIMIT_FSIZE`.
+`setPermissions()` may fail on the FAT partition; read in Qt's source, that does
+not fail `commit()`.
+
+## Finished books: when two titles are one
+
+A shared beginning used to be enough, which merged "Dune" with "Dune Messiah".
+The variants the firmware really accumulates differ in punctuation or add a
+subtitle, so the longer title must have a break (`:`, `.`, `(`, a spaced dash)
+right after the shared words. A number after it is a volume. A series name alone
+against "series: title" by the same author still merges; nothing in the library
+tells the two cases apart.
+
 ## Invariants
 
 ### Profiles
@@ -283,6 +301,15 @@ clamp. `split_legacy_midnight()` runs once ever (a marker in `meta`, because
 `tracker_init` runs on every `catchUp()`) and moves seconds rather than
 inventing them.
 
+`credit_window()` has a second case: the row it extends can end days before the
+midnight in question, because a book stays open for days. Extending that row to
+midnight - 1 carried everything it held to the later day, so an evening that is
+not the row's own gets a row starting at its own midnight.
+
+`tracker_recover()` asks whether the session has a row before it inserts.
+`INSERT OR IGNORE` was not enough: a session measured as one row has none
+starting at midnight, so the second half of the split went in beside it.
+
 ### `credited()`
 
 A flat cap cannot tell twenty unwatched minutes of reading from one page turned
@@ -345,6 +372,16 @@ stretch since the last observation was not capped but dropped: 18 minutes and
 30 turned pages reached the screen as "1 minute". Resuming is also what makes a
 dead daemon survivable: opening the app credits the whole stretch, split at
 midnight like any other.
+
+### The book before this one
+
+`tracker_read_state()` returns the newest open, so a book closed and replaced by
+another between two looks was never read again, although the firmware saves the
+position exactly then. `settle_previous()` reads the last measured book once
+more, for its own profile, when a session appears that has no row yet. That is
+one extra query per switch and none on an ordinary poll. It cannot add to a
+session `tracker_recover()` has estimated: both windows end at `position_ts` and
+share the 90-minute cap, so the rows it would insert already exist.
 
 ### Two trackers, one row
 

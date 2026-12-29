@@ -79,6 +79,9 @@ private slots:
     void enableByDefaultInstallsOnceAndOnlyOnce();
     void aFormatNobodyClaimsGetsAnEntryOfItsOwn();
     void aFailedWriteLeavesTheDeviceAsItWas();
+    void aFailedInstallKeepsTheScriptOtherProfilesName();
+    void aFullDiskLeavesTheOldScript();
+    void aFullDiskLeavesTheOldEntries();
 
 private:
     Device *device_ = nullptr;
@@ -349,6 +352,55 @@ void TestShim::aFailedWriteLeavesTheDeviceAsItWas()
         /* Running as root, where a read-only file is still writable. */
         QVERIFY(shim_->installed());
     }
+}
+
+/* The script is shared: another profile's entries may name it already, and
+ * taking it away on this one's failure would stop that user's books opening. */
+void TestShim::aFailedInstallKeepsTheScriptOtherProfilesName()
+{
+    QVERIFY(shim_->install());
+    const QByteArray script = device_->read(kScript);
+    /* Another profile signs in: its own extensions.cfg, and it is read-only. */
+    device_->write(kUserExt, "epub:@EPUB_file:1:reader.app:ICON_EPUB\n");
+    QFile cfg(device_->at(kUserExt));
+    QVERIFY(cfg.setPermissions(QFile::ReadOwner));
+
+    const bool ok = shim_->install();
+
+    QVERIFY(cfg.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+    if (ok)
+        QSKIP("running as root, where a read-only file is still writable");
+    QCOMPARE(device_->read(kScript), script);
+}
+
+/* A script cut short never reaches its handover line, so a refresh that cannot
+ * finish has to leave the one that works. */
+void TestShim::aFullDiskLeavesTheOldScript()
+{
+    QVERIFY(shim_->install());
+    const QByteArray old = "#!/bin/sh\nexec /ebrmain/bin/reader.app \"$@\"\n";
+    device_->write(kScript, old);
+
+    withFilesCappedAt(1024, [this] { shim_->refresh(); });
+    QCOMPARE(device_->read(kScript), old);
+
+    withFilesCappedAt(1024, [this] { QVERIFY(!shim_->install()); });
+    QCOMPARE(device_->read(kScript), old);
+
+    /* With room again the next start brings it up to date, still executable. */
+    shim_->refresh();
+    QVERIFY(device_->read(kScript) != old);
+    QVERIFY(QFileInfo(device_->at(kScript)).permission(QFile::ExeOwner));
+}
+
+/* The same for the table: half an extensions.cfg is formats with no reader. */
+void TestShim::aFullDiskLeavesTheOldEntries()
+{
+    QVERIFY(shim_->install());
+    const QByteArray before = device_->read(kUserExt);
+
+    withFilesCappedAt(20, [this] { QVERIFY(!shim_->remove()); });
+    QCOMPARE(device_->read(kUserExt), before);
 }
 
 QTEST_GUILESS_MAIN(TestShim)

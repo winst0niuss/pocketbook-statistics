@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
+#include <QSaveFile>
 #include <QStringList>
 
 #include "device_paths.h"
@@ -135,15 +136,28 @@ QString withoutShim(const QString &entry)
     return fields.join(QLatin1Char(':'));
 }
 
+/* Whole or not at all: QSaveFile writes beside the target and renames over it
+ * on commit(). Truncating the file in place meant that a full disk left half a
+ * script or half a table behind, and either is a book that does not open. */
 bool writeLines(const char *path, const QStringList &lines)
 {
-    QFile f(devicePath(path));
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    QSaveFile f(devicePath(path));
+    if (!f.open(QIODevice::WriteOnly))
         return false;
-    const QByteArray text = (lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8();
-    const bool ok = f.write(text) == text.size() && f.flush();
-    f.close();
-    return ok;
+    f.write((lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
+    return f.commit(); /* false after a short write, too */
+}
+
+bool writeScript(const QByteArray &script)
+{
+    QSaveFile f(devicePath(kScriptPath));
+    if (!f.open(QIODevice::WriteOnly))
+        return false;
+    f.write(script);
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
+                     | QFile::ReadGroup | QFile::ExeGroup
+                     | QFile::ReadOther | QFile::ExeOther);
+    return f.commit();
 }
 
 /* At least one entry names us, which is what "the shim is on" means whatever
@@ -224,20 +238,11 @@ static void refreshScript()
     if (same)
         return;
     /* Same write as install(), minus the extensions.cfg work: the entries are
-     * already there and name a script that is about to be replaced in place. */
-    QFile out(devicePath(kScriptPath));
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        return;
-    if (out.write(shipped) != shipped.size() || !out.flush()) {
-        out.close();
+     * already there and name the script that is about to be replaced. */
+    if (!writeScript(shipped)) {
         updateLog(QStringLiteral("shim: refresh failed, leaving the old script"));
         return;
     }
-    out.close();
-    QFile::setPermissions(devicePath(kScriptPath),
-                          QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
-                              | QFile::ReadGroup | QFile::ExeGroup
-                              | QFile::ReadOther | QFile::ExeOther);
     updateLog(QStringLiteral("shim: script refreshed"));
 }
 
@@ -298,27 +303,17 @@ bool Shim::install()
     const QByteArray script = src.readAll();
     src.close();
 
-    QFile out(devicePath(kScriptPath));
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    /* The script is shared by every profile, the entries are this one's own.
+     * One that was here before may be named by somebody else's table. */
+    const bool wasThere = QFileInfo::exists(devicePath(kScriptPath));
+    if (!writeScript(script)) {
         updateLog(QStringLiteral("shim: cannot write %1").arg(devicePath(kScriptPath)));
         return false;
     }
-    const bool written = out.write(script) == script.size() && out.flush();
-    out.close();
-    if (!written) {
-        /* A half-written script would be run by the firmware and would not
-         * reach its handover line, which means a book that does not open. */
-        QFile::remove(devicePath(kScriptPath));
-        updateLog(QStringLiteral("shim: short write, removed"));
-        return false;
-    }
-    QFile::setPermissions(devicePath(kScriptPath),
-                          QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
-                              | QFile::ReadGroup | QFile::ExeGroup
-                              | QFile::ReadOther | QFile::ExeOther);
 
     if (!writeEntries()) {
-        QFile::remove(devicePath(kScriptPath));
+        if (!wasThere)
+            QFile::remove(devicePath(kScriptPath));
         updateLog(QStringLiteral("shim: cannot write extensions.cfg, rolled back"));
         return false;
     }

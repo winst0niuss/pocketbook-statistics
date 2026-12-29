@@ -89,6 +89,8 @@ private slots:
     void aLegacyCoverKeyStillResolves();
     void theBookFileBeatsTheFirmwareCache();
     void theVariantThatStillHasAFileWins();
+    void onlyASubtitleMakesTwoTitlesOneBook_data();
+    void onlyASubtitleMakesTwoTitlesOneBook();
     void profileNamesTheActiveOne();
     void anotherProfilesReadingIsNotShown();
     void anUnknownProfileShowsNothing();
@@ -698,6 +700,58 @@ void TestStatsBridge::manualTotalsBelongToTheirProfile()
     device_->setProfile(QStringLiteral("default"));
     QCOMPARE(stats.overall().value(QStringLiteral("totalHours")).toDouble(), 50.0);
     QCOMPARE(stats.overall().value(QStringLiteral("booksFinished")).toInt(), 9);
+}
+
+void TestStatsBridge::onlyASubtitleMakesTwoTitlesOneBook_data()
+{
+    QTest::addColumn<QString>("first");
+    QTest::addColumn<QString>("firstAuthor");
+    QTest::addColumn<QString>("second");
+    QTest::addColumn<QString>("secondAuthor");
+    QTest::addColumn<int>("books");
+    const QString a = QStringLiteral("Frank Herbert");
+
+    QTest::newRow("a longer title") << "Dune" << a << "Dune Messiah" << a << 2;
+    QTest::newRow("in Russian") << "Дюна" << a << "Дюна мессия" << a << 2;
+    QTest::newRow("a volume") << "Saga" << a << "Saga. Band 2" << a << 2;
+    QTest::newRow("a hyphenated word") << "Science" << a << "Science-Fiction" << a << 2;
+    QTest::newRow("another author") << "It" << "Stephen King" << "It: A History" << a << 2;
+    QTest::newRow("a subtitle") << "Dune" << a << "Dune : Roman" << a << 1;
+    QTest::newRow("a subtitle after a dash") << "Dune" << a << "Dune – Roman" << a << 1;
+    QTest::newRow("a subtitle in brackets") << "Dune (Roman)" << a << "Dune" << a << 1;
+    QTest::newRow("punctuation only") << "Dune!" << a << "Dune" << a << 1;
+    QTest::newRow("name the other way round")
+        << "Dune" << "Herbert, Frank" << "Dune: Roman" << a << 1;
+    QTest::newRow("author unknown") << "Dune" << "" << "Dune: Roman" << a << 1;
+}
+
+/* "Dune" and "Dune Messiah" were counted as one finished book, and the second
+ * was missing from the calendar: a common beginning is not the same book. */
+void TestStatsBridge::onlyASubtitleMakesTwoTitlesOneBook()
+{
+    QFETCH(QString, first);
+    QFETCH(QString, firstAuthor);
+    QFETCH(QString, second);
+    QFETCH(QString, secondAuthor);
+    QFETCH(int, books);
+    const QDate day = dayOfThisMonth(12);
+
+    BookRow b;
+    b.id = 1;
+    b.title = first;
+    b.author = firstAuthor;
+    b.completed = 1;
+    b.completedTs = noonOn(day);
+    insertBook(device_->explorerDb(), b);
+    b.id = 2;
+    b.title = second;
+    b.author = secondAuthor;
+    b.completedTs += 60;
+    insertBook(device_->explorerDb(), b);
+
+    StatsBridge stats;
+    QCOMPARE(stats.overall().value(QStringLiteral("booksFinished")).toInt(), books);
+    QCOMPARE(booksOn(stats.month(day.year(), day.month()), 12).size(), books);
 }
 
 /* Same book open in two profiles: the card shows the active profile's. */

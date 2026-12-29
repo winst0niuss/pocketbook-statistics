@@ -44,6 +44,19 @@ const char *proc_dir_path(void)
     return p ? p : "/proc";
 }
 
+/* The pid the pidfile names, 0 if there is none to read. */
+static int read_pidfile(void)
+{
+    FILE *f = fopen(pidfile_path(), "r");
+    if (!f)
+        return 0;
+    int pid = 0;
+    if (fscanf(f, "%d", &pid) != 1)
+        pid = 0;
+    fclose(f);
+    return pid;
+}
+
 /* 1 if a daemon of ours is already running.
  *
  * `kill(pid, 0)` is not enough on this device. The pidfile survives a reboot,
@@ -64,13 +77,7 @@ const char *proc_dir_path(void)
  * has always read /proc/<pid>. */
 int daemon_alive(void)
 {
-    FILE *f = fopen(pidfile_path(), "r");
-    if (!f)
-        return 0;
-    int pid = 0;
-    if (fscanf(f, "%d", &pid) != 1)
-        pid = 0;
-    fclose(f);
+    const int pid = read_pidfile();
     if (pid <= 0 || kill(pid, 0) != 0)
         return 0;
 
@@ -229,7 +236,10 @@ int run_daemon(void)
             sleep(1);
     }
     tracker_close(&t);
-    unlink(pidfile_path());
+    /* Only our own: a second daemon may have written its pid since, and
+     * without the file a third would be started beside it. */
+    if (read_pidfile() == (int)getpid())
+        unlink(pidfile_path());
     pb_log("daemon: stopped by signal %d", (int)stop_signal);
     return 0;
 }

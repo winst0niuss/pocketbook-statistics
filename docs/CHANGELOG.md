@@ -58,6 +58,36 @@ behind the rules the code keeps is in [DECISIONS.md](DECISIONS.md).
     test fails; the Qt suites cover the bridge, the shim and the fixtures with a
     profiles table.
 
+- **Reading that was lost or counted on the wrong day.** Found by a review of the
+  whole code, each reproduced by a test before it was fixed.
+  - The last stretch of a book is kept when another book is opened right after
+    it. Why: the firmware saves the position as a book is closed, but the app
+    looked only at the newest open, so up to 75 minutes were never counted.
+  - A book left open for days keeps each evening on its own day. Why: an
+    evening that crossed midnight moved all the earlier ones to its own date.
+  - A session measured across midnight is no longer estimated a second time when
+    the daemon starts. Why: the part after midnight was counted twice.
+  - Rows of early versions that end before they start count as zero. Why: they
+    were turned into negative time and took hours off their day.
+  - A session dated in the future (the clock was wrong once) no longer resets the
+    streak to zero.
+- **"Books finished" no longer merges different books.** "Dune" and "Dune
+  Messiah" counted as one. Now a longer title is the same book only if what it
+  adds is a subtitle ("Dune: Roman"), holds no volume number, and the authors
+  agree. The count can go up after the update.
+- **A full disk or a failed write can no longer stop books from opening.** The
+  open-book script, `extensions.cfg` and the launcher's `view.json` are replaced
+  whole or not at all. Why: they were rewritten in place, and a script cut short
+  never hands the book to the reader. A failed switch-on also no longer deletes
+  the script the other profiles use.
+- **Migration to profiles waits for a busy library.** Why: a library locked at
+  that moment was read as "no owners", and everybody's history would have gone to
+  profile 1 for good.
+- **Processes.** The update stops the old daemon only after checking that the pid
+  is ours; a daemon that stops leaves another daemon's pidfile alone; a failed
+  start of the tracker closes its database, which used to leak one connection a
+  minute.
+
 - **Diagnostics.** The daemon also moves its life marks when it wakes from a
   suspend, not only on the ten-minute heartbeat. Why: on a reader that sleeps
   between pages almost no run reached a heartbeat, so `previous run lived at
