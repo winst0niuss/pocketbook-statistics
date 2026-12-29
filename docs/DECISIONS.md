@@ -153,7 +153,8 @@ come out lopsided.
 The B288/B300 readers have a soft-float system, whose loader is
 `/lib/ld-linux.so.3`. The Verta (PB635, Rockchip) has only
 `/lib/ld-linux-armhf.so.3`, so the kernel refuses our usual binary before any
-line of ours runs. One file cannot serve both, hence two zips from one source.
+line of ours runs. On another app this looked like a tile that returns to the
+home screen (SteffenBauer/PocketPuzzles#43). One file cannot serve both, hence two zips from one source.
 
 - `cmake/verta.toolchain.cmake` includes the SDK's toolchain file and changes the
   ABI. The SDK's soft-float `libinkview.so` still serves for linking: only its
