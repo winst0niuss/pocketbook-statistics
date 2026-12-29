@@ -74,8 +74,9 @@ Details are in the [guide](instruction.md#what-is-counted-as-reading).
 
 ## Install
 
-1. Download the `.zip` from the [latest release](../../releases/latest) and
-   unpack it.
+1. Download `PocketBookStatistics.zip` from the
+   [latest release](../../releases/latest) and unpack it. For a PocketBook Verta
+   take `PocketBookStatistics-Verta.zip` (experimental).
 2. Copy `PocketBookStatistics.app` to the `applications/` folder on the reader
    over USB.
 3. Eject the reader, open the app once, then reboot it so the icon appears in

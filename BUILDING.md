@@ -42,6 +42,16 @@ docker run --rm -v "$PWD:/src" -w /src \
            && cmake --build build-qt -j8'
 ```
 
+### The build for the Verta
+
+```bash
+make qt-verta
+```
+
+The PocketBook Verta has a hard-float system and needs its own binary. This
+builds the image from `tools/verta/Dockerfile` (once) and the app into
+`build-verta/PocketBookStatistics.app`.
+
 ## Deploy (development)
 
 With the reader mounted over USB:
@@ -149,7 +159,7 @@ the hard constraints (softfp ABI, `rcc --no-zstd`, exact Qt version match).
 ## CI
 
 `.github/workflows/build.yml` runs the host tests on every push and builds the
-app in the SDK image. Every run uploads `PocketBookStatistics.zip` as a workflow
+app in the SDK image. Every run uploads both zips as a workflow
 artifact.
 
 Pushing a tag that starts with `v` publishes that build as a GitHub release, so

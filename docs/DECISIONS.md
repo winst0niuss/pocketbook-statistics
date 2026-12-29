@@ -148,6 +148,32 @@ the streak because otherwise a streak would read as broken every morning.
 dingbats to rely on. A card's width is derived, never placed, so a row cannot
 come out lopsided.
 
+## Two builds: soft-float and hard-float (issue #13, Verta)
+
+The B288/B300 readers have a soft-float system, whose loader is
+`/lib/ld-linux.so.3`. The Verta (PB635, Rockchip) has only
+`/lib/ld-linux-armhf.so.3`, so the kernel refuses our usual binary before any
+line of ours runs. On another app this looked like a tile that returns to the
+home screen (SteffenBauer/PocketPuzzles#43). One file cannot serve both, hence two zips from one source.
+
+- `cmake/verta.toolchain.cmake` includes the SDK's toolchain file and changes the
+  ABI. The SDK's soft-float `libinkview.so` still serves for linking: only its
+  symbol names are used, and the device brings its own.
+- The updater learns which build it is from `__ARM_PCS_VFP`, which the compiler
+  sets; CI checks loader and zip name of both before packing. The binary inside
+  is `PocketBookStatistics.app` in both, because the daemon check and the shim
+  look for that name. Versions up to 2.2.0 match the asset name exactly, so a
+  second zip in a release does not reach them.
+- **The executable stack.** From 6.11.1480 the firmware refuses system libraries
+  that ask for one, `libinkview.so` among them; KOReader sets
+  `GLIBC_TUNABLES=glibc.rtld.execstack=2` (koreader#15730). KOReader loads the
+  library with `dlopen`, we are linked against it. glibc 2.41 rejects the first
+  and accepts the second (run in emulation with a stub that asks for one), and
+  a PB629 on 6.11.2020 runs this app. So there is no wrapper; if a Verta says
+  otherwise, that variable is the first thing to try.
+  `tools/verta/StatisticsCheck.app` tries it on a tester's reader and writes down
+  what the loader said, which `app.log` cannot.
+
 ## The release loop
 
 Every push to a branch used to go out as `vX.Y.Z-rcN`, which was wrong twice

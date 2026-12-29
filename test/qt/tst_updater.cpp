@@ -98,6 +98,7 @@ private slots:
     void theCheckGivesUpQuicklyAndTheDownloadDoesNot();
     void installStagesBesideTheBinaryAndWritesTheHandover();
     void theHandoverStopsOnlyOurDaemon();
+    void takesTheBuildForItsOwnReader();
     void installRefusesAShortDownload();
     void installRefusesAZipWithoutABinary_data();
     void installRefusesAZipWithoutABinary();
@@ -301,6 +302,28 @@ void TestUpdater::theHandoverStopsOnlyOurDaemon()
     QVERIFY(survives(QByteArrayLiteral("/ebrmain/bin/eink-reader.app\0/mnt/ext1/b.epub\0")));
     QVERIFY(!survives(QByteArrayLiteral(
         "/mnt/ext1/applications/PocketBookStatistics.app\0--daemon\0")));
+}
+
+/* A release carries a second build for the Verta, which does not start on any
+ * other reader: whatever order GitHub lists them in, this one is not ours. */
+void TestUpdater::takesTheBuildForItsOwnReader()
+{
+    QJsonObject r = QJsonDocument::fromJson(release(QStringLiteral("v99.0.0"))).object();
+    const QJsonObject ours = r[QStringLiteral("assets")].toArray().first().toObject();
+    QJsonObject verta = ours;
+    verta[QStringLiteral("name")] = QStringLiteral("PocketBookStatistics-Verta.zip");
+    verta[QStringLiteral("browser_download_url")] =
+        QStringLiteral("https://example.invalid/verta.zip");
+
+    r[QStringLiteral("assets")] = QJsonArray{verta};
+    answer(QJsonDocument(r).toJson());
+    updater_->check();
+    QCOMPARE(updater_->property("state").toString(), QStringLiteral("error"));
+
+    r[QStringLiteral("assets")] = QJsonArray{verta, ours};
+    answer(QJsonDocument(r).toJson());
+    updater_->check();
+    QCOMPARE(updater_->property("state").toString(), QStringLiteral("available"));
 }
 
 /* Anything short of the size GitHub declared is a proxy error page or a

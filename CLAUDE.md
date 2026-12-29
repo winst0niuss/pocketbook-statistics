@@ -24,6 +24,7 @@ make i18ncheck  # tools/check_i18n.mjs alone
 make qt-test    # Qt and QML tests; needs cmake and any host Qt 6
 make sdk        # once: fetches the PocketBook SDK into third_party/
 make qt         # cross-compiles in Docker -> build-qt/PocketBookStatistics.app
+make qt-verta   # the same app for the hard-float Verta -> build-verta/
 make deploy     # copies the build to a USB-mounted reader (DEVICE="/Volumes/NO NAME")
 sh tools/device_check.sh   # prints logs and recent sessions from a mounted reader
 ```
@@ -99,6 +100,7 @@ firmware library explorer-3.db (read-only)
 
 - Qt code reaches `/mnt/ext1` through `devicePath()`, so that `POCKETBOOK_STATISTICS_ROOT` can redirect tests. C paths have their own overrides (`POCKETBOOK_STATISTICS_DB`, `_EXPLORER_DB`, `_PIDFILE`, `_PROC`, `_LOG`, `_PROFILE_LINK`).
 - A new source file goes into both `CMakeLists.txt` and `test/CMakeLists.txt`; a new file in `src/` also into the `test` target of the `Makefile`. A new QML file or resource goes into `qt/qml/pocketbook-statistics.qrc`.
+- The app ships as two builds of one source: soft-float (`PocketBookStatistics.zip`) and hard-float (`PocketBookStatistics-Verta.zip`). Neither starts on the other's reader; the updater picks by `__ARM_PCS_VFP`. A build change goes into both.
 - QML errors that `qmllint` accepts can stop the app from opening at all: duplicate ids or functions, or a property named like a built-in one (`y`, `state`, `data`). Run `make qmlcheck` after every QML edit.
 - Text goes through `Tr.t("key")` or `Tr.plural()`. A new key goes into the catalogs in `qt/qml/i18n/`; known gaps are recorded with `node tools/check_i18n.mjs --update-baseline`, not by hand. The launcher label in `installer.cpp` is the one string outside the catalogs.
 - Sizes and colours come from the firmware theme: `Global.dp()`, `GlobalValues`, `FontStyles`, `StyledText`. `defaultBorderColor` is black here, so never use it as a fill.

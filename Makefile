@@ -2,6 +2,8 @@ CFLAGS   := -O2 -Wall -Wextra -std=gnu99
 
 # Cross-compiler image with the on-device Qt 6.8.2 headers and InkView stubs.
 QT_IMG   := ghcr.io/fstanis/pocketbook-sdk-qt6-builder
+# The same for the hard-float readers (Verta), built from tools/verta/Dockerfile.
+VERTA_IMG := pocketbook-statistics-verta-builder
 # Device mount point for the dev deploy target (adjust to your reader's volume).
 DEVICE   := /Volumes/NO NAME
 
@@ -45,6 +47,14 @@ qt:
 	  && cmake --build build-qt -j8'
 	@echo "Built build-qt/PocketBookStatistics.app"
 
+# ---- The same app for the PocketBook Verta, whose firmware is hard-float ----
+qt-verta:
+	docker build -q -t $(VERTA_IMG) tools/verta
+	docker run --rm -v "$(CURDIR):/src" -w /src $(VERTA_IMG) bash -c '\
+	  cmake -B build-verta -DCMAKE_TOOLCHAIN_FILE=/src/cmake/verta.toolchain.cmake \
+	  && cmake --build build-verta -j8'
+	@echo "Built build-verta/PocketBookStatistics.app"
+
 # ---- Dev deploy to a USB-mounted reader ----
 deploy:
 	cp build-qt/PocketBookStatistics.app "$(DEVICE)/applications/PocketBookStatistics.app"
@@ -56,9 +66,9 @@ icons:
 	python3 tools/make_icon.py qt/qml
 
 clean:
-	rm -rf build build-qt build-host
+	rm -rf build build-qt build-verta build-host
 
-.PHONY: sdk test qmlcheck i18ncheck qt-test qt deploy icons clean
+.PHONY: sdk test qmlcheck i18ncheck qt-test qt qt-verta deploy icons clean
 
 # ---- Catalogs: the one part of the app nothing else compiles or runs ----
 # A missing key falls back to English on the device and says nothing; a renamed
