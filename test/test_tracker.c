@@ -1979,6 +1979,35 @@ static void test_switch_after_recovery(sqlite3 *exp)
     unlink(db_path);
 }
 
+/* A session read with nothing running is estimated at daemon start. Reopening the
+ * book later must not pay for the same stretch as the end of the session before. */
+static void test_reopen_after_recovery(sqlite3 *exp)
+{
+    const char *db_path = "/tmp/bs_test_reopen_rec.db";
+    unlink(db_path);
+    set_other_open(exp, 0);
+    const long t0 = midnight_ago(1) + 6 * 3600;
+    set_state(exp, t0, t0, 10);
+    look(db_path);
+    set_state(exp, t0, t0 + 1200, 20);
+    look(db_path); /* measured: 1200 s */
+    set_state(exp, t0 + 20000, t0 + 21800, 30); /* half an hour nobody watched */
+    set_other_open(exp, t0 + 21900);
+
+    tracker t;
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    tracker_recover(&t);
+    tracker_close(&t);
+    set_other_open(exp, 0);
+    set_state(exp, t0 + 40000, t0 + 21800, 30); /* reopened where it was left */
+    look(db_path);
+
+    assert(tracker_init(&t, db_path, EXP_DB) == 0);
+    assert(q1(t.stats, "SELECT SUM(active_seconds) FROM sessions") == 1200 + 1800);
+    tracker_close(&t);
+    unlink(db_path);
+}
+
 /* The same between two users: the save belongs to the profile that left. */
 static void test_switch_profiles(void)
 {
@@ -2625,6 +2654,7 @@ int main(int argc, char **argv)
     test_switch_books(exp, 0);
     test_switch_books(exp, 1);
     test_switch_after_recovery(exp);
+    test_reopen_after_recovery(exp);
     test_switch_profiles();
     test_rows_that_end_early();
     test_year_days();

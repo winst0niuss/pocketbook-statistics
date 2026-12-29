@@ -144,8 +144,9 @@ bool writeLines(const char *path, const QStringList &lines)
     QSaveFile f(devicePath(path));
     if (!f.open(QIODevice::WriteOnly))
         return false;
-    f.write((lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
-    return f.commit(); /* false after a short write, too */
+    const QByteArray text = (lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8();
+    /* commit() alone does not notice a short write past Qt's 16 KB buffer. */
+    return f.write(text) == text.size() && f.flush() && f.commit();
 }
 
 bool writeScript(const QByteArray &script)
@@ -153,7 +154,8 @@ bool writeScript(const QByteArray &script)
     QSaveFile f(devicePath(kScriptPath));
     if (!f.open(QIODevice::WriteOnly))
         return false;
-    f.write(script);
+    if (f.write(script) != script.size() || !f.flush())
+        return false;
     f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
                      | QFile::ReadGroup | QFile::ExeGroup
                      | QFile::ReadOther | QFile::ExeOther);

@@ -301,7 +301,7 @@ BookName bookName(const QString &title, const QString &author)
 {
     static const QRegularExpression word(QStringLiteral("[\\p{L}\\p{N}]+"));
     static const QRegularExpression partBreak(
-        QStringLiteral("[:;.,/|(\\[]|\\s[-–—]\\s"));
+        QStringLiteral("[:;.,/|(\\[_]|\\s[-–—]\\s"));
     BookName name;
     const QString lower = title.toLower();
     qsizetype end = 0;
@@ -319,8 +319,9 @@ BookName bookName(const QString &title, const QString &author)
 /* books_impl accumulates variants of one book: other punctuation, or a
  * subtitle added ("… : Roman"). Equal words are the same book. A title that
  * merely begins like another is not — "Dune Messiah" was once folded into
- * "Dune" — unless what it adds stands behind a break, holds no number (that
- * is a volume) and the authors, where both are known, share a name. */
+ * "Dune" — unless what it adds stands behind a break, holds no volume number
+ * (up to three digits; four are a year) and the authors, where both are known,
+ * share a name. */
 bool sameBook(const BookName &a, const BookName &b)
 {
     if (a.words.isEmpty() || b.words.isEmpty())
@@ -334,7 +335,7 @@ bool sameBook(const BookName &a, const BookName &b)
         || !longer.afterBreak[n])
         return false;
     for (const QString &added : longer.words.sliced(n)) {
-        if (added.front().isDigit())
+        if (added.front().isDigit() && added.size() < 4)
             return false;
     }
     if (a.author.isEmpty() || b.author.isEmpty())

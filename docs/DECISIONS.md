@@ -177,7 +177,9 @@ to the version it already runs — CI fails the tag build for exactly that reaso
 temporary file beside the target, renamed over it. Truncating in place left a
 partial file when the disk was full, and a script without its last line is a
 book that does not open. The tests simulate the full disk with `RLIMIT_FSIZE`.
-`setPermissions()` may fail on the FAT partition; read in Qt's source, that does
+Check `write()` and `flush()` before `commit()`: past Qt's 16 KB buffer a short
+write is only visible in the count `write()` returns, and `commit()` renames the
+cut file into place. `setPermissions()` may fail on the FAT partition; read in Qt's source, that does
 not fail `commit()`.
 
 ## Finished books: when two titles are one
@@ -185,7 +187,8 @@ not fail `commit()`.
 A shared beginning used to be enough, which merged "Dune" with "Dune Messiah".
 The variants the firmware really accumulates differ in punctuation or add a
 subtitle, so the longer title must have a break (`:`, `.`, `(`, a spaced dash)
-right after the shared words. A number after it is a volume. A series name alone
+right after the shared words. A number of up to three digits after it is a
+volume; four are a year. A series name alone
 against "series: title" by the same author still merges; nothing in the library
 tells the two cases apart.
 
@@ -305,6 +308,10 @@ inventing them.
 midnight in question, because a book stays open for days. Extending that row to
 midnight - 1 carried everything it held to the later day, so an evening that is
 not the row's own gets a row starting at its own midnight.
+
+`close_previous_session()` credits nothing up to a position a `recovered` row
+already ends at. The estimate and the credit are the same stretch, and a
+simulation of random reading histories showed it paid twice.
 
 `tracker_recover()` asks whether the session has a row before it inserts.
 `INSERT OR IGNORE` was not enough: a session measured as one row has none

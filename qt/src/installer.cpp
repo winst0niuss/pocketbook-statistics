@@ -173,8 +173,10 @@ void patchViewJson()
     QSaveFile out(viewJsonPath);
     if (!out.open(QIODevice::WriteOnly))
         return;
-    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    out.commit();
+    const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    // commit() alone does not notice a short write past Qt's 16 KB buffer.
+    if (out.write(json) == json.size() && out.flush())
+        out.commit();
 }
 
 } // namespace

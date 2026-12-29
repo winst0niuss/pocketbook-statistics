@@ -67,6 +67,9 @@ behind the rules the code keeps is in [DECISIONS.md](DECISIONS.md).
     evening that crossed midnight moved all the earlier ones to its own date.
   - A session measured across midnight is no longer estimated a second time when
     the daemon starts. Why: the part after midnight was counted twice.
+  - Reopening a book no longer counts an estimated session again. Why: the
+    estimate made at daemon start was not looked at, so an evening read while
+    nothing was running could be counted twice.
   - Rows of early versions that end before they start count as zero. Why: they
     were turned into negative time and took hours off their day.
   - A session dated in the future (the clock was wrong once) no longer resets the

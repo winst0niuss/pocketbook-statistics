@@ -1189,15 +1189,21 @@ static int resume_session(tracker *t, const pb_state *s)
 static void close_previous_session(tracker *t, const pb_state *s)
 {
     sqlite3_stmt *st = NULL;
+    /* Nothing is owed up to a position an estimate already ends at: at daemon
+     * start tracker_recover() pays for a session nobody watched, up to that same
+     * position_ts, and crediting it here again counted the evening twice. */
     const char *sql =
         "SELECT start_time, end_time, pages_end FROM sessions"
         " WHERE profile_id=?3 AND book_id=?1 AND recovered=0 AND start_time<?2"
+        " AND NOT EXISTS (SELECT 1 FROM sessions r WHERE r.profile_id=?3"
+        "  AND r.book_id=?1 AND r.recovered=1 AND r.end_time>=?4)"
         " ORDER BY start_time DESC LIMIT 1";
     if (sqlite3_prepare_v2(t->stats, sql, -1, &st, NULL) != SQLITE_OK)
         return;
     sqlite3_bind_int64(st, 1, s->bookid);
     sqlite3_bind_int64(st, 2, s->opentime);
     sqlite3_bind_int(st, 3, s->profileid);
+    sqlite3_bind_int64(st, 4, s->position_ts);
 
     int64_t row_start = 0, row_end = 0;
     int pages_end = -1;

@@ -235,6 +235,14 @@ void TestInstaller::aFullDiskLeavesTheLauncherAlone()
     withFilesCappedAt(100, [] { ensureRegistered(); });
     QCOMPARE(device_->read(kViewJson), firmwareViewJson());
 
+    /* Past Qt's 16 KB write buffer a short write is reported another way. */
+    QJsonObject big = QJsonDocument::fromJson(firmwareViewJson()).object();
+    big[QStringLiteral("padding")] = QString(30000, QLatin1Char('x'));
+    const QByteArray large = QJsonDocument(big).toJson();
+    device_->write(kViewJson, large);
+    withFilesCappedAt(20000, [] { ensureRegistered(); });
+    QCOMPARE(device_->read(kViewJson), large);
+
     ensureRegistered();
     QVERIFY(readJson(*device_).value(QStringLiteral("applications")).toObject().contains(kAppId));
 }

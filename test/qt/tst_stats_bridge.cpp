@@ -719,6 +719,10 @@ void TestStatsBridge::onlyASubtitleMakesTwoTitlesOneBook_data()
     QTest::newRow("a subtitle") << "Dune" << a << "Dune : Roman" << a << 1;
     QTest::newRow("a subtitle after a dash") << "Dune" << a << "Dune – Roman" << a << 1;
     QTest::newRow("a subtitle in brackets") << "Dune (Roman)" << a << "Dune" << a << 1;
+    QTest::newRow("a subtitle in a file name") << "Dune" << a << "Dune_ Roman" << a << 1;
+    QTest::newRow("a year of publication") << "Dune" << a << "Dune (1965)" << a << 1;
+    QTest::newRow("years in a subtitle")
+        << "Stalingrad" << a << "Stalingrad: The Siege, 1942-1943" << a << 1;
     QTest::newRow("punctuation only") << "Dune!" << a << "Dune" << a << 1;
     QTest::newRow("name the other way round")
         << "Dune" << "Herbert, Frank" << "Dune: Roman" << a << 1;

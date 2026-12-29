@@ -401,6 +401,12 @@ void TestShim::aFullDiskLeavesTheOldEntries()
 
     withFilesCappedAt(20, [this] { QVERIFY(!shim_->remove()); });
     QCOMPARE(device_->read(kUserExt), before);
+
+    /* Past Qt's 16 KB write buffer a short write is reported another way. */
+    const QByteArray large = before + "#" + QByteArray(30000, 'x') + "\n";
+    device_->write(kUserExt, large);
+    withFilesCappedAt(20000, [this] { QVERIFY(!shim_->remove()); });
+    QCOMPARE(device_->read(kUserExt), large);
 }
 
 QTEST_GUILESS_MAIN(TestShim)
